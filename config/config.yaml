@@ -1,0 +1,37 @@
+paths:
+  raw_dir: data/raw/ubfc_phys
+  interim_dir: data/interim
+  processed_dir: data/processed
+  model_path: models/face_landmarker.task
+
+face_mesh:
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+
+ear:
+  # Calibrated against real s1/T1 data -- see data/interim/dev_scratch/ear_trace.png.
+  # Blink rate was stable (23-28/min) across 0.07-0.11, chose the middle of that range.
+  threshold: 0.09
+  min_consec_sec: 0.10
+
+rppg:
+  band_low_hz: 0.7
+  band_high_hz: 4.0
+  filter_order: 3
+  min_hr_bpm: 40
+  max_hr_bpm: 220
+
+windowing:
+  window_sec: 60.0
+  stride_sec: 30.0
+  drop_last_partial: true
+
+labeling:
+  strategy: self_report_split   # or task_based
+  split_method: median          # or tertile
+
+split:
+  seed: 42
+  train_frac: 0.7
+  val_frac: 0.15
+  test_frac: 0.15

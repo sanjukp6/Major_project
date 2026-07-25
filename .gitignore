@@ -1,0 +1,31 @@
+# Raw and intermediate data (large, not shareable, gated datasets)
+data/raw/
+data/interim/
+*.avi
+*.mp4
+*.mov
+
+# Small, git-tracked on purpose: features.csv, validation reports, EDA figures are all
+# under a few hundred KB total and give us real history of the dataset as it grows,
+# instead of silently overwriting with no record. Only excluding truly transient bits:
+outputs/logs/*.txt
+
+# Downloaded model files (~3.7MB+, re-downloadable, see README setup section)
+models/*.task
+
+# Zip downloads landing directly in data/raw before extraction
+data/raw/*.zip
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db

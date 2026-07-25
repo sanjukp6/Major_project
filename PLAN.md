@@ -1,0 +1,171 @@
+# Phase 1: Data Preparation Pipeline
+### Multi-Model Non-Contact Mental Stress Assessment (Camera-Based Physiological + Facial Biomarkers)
+
+## Context
+
+The written Phase-1 report (literature survey + design) is already done and approved by the guide. The next step is real implementation, but the student has explicitly scoped this first coding milestone to **data only**: no ML model training, no Android app, no TFLite conversion yet. The working directory is completely empty — this is a from-scratch build.
+
+Two design decisions were made with the student before planning:
+1. **rPPG engine**: The report specifies the commercial **Presage SDK**, but the student doesn't have access to it. We substitute an **open-source rPPG algorithm (CHROM)**, swappable for Presage SDK later if a license is obtained. This is a deliberate, documented substitution — it should be called out in the code/README so it's easy to explain to the guide.
+2. **Data source**: Public datasets, since the student has no existing dataset and no immediate volunteer-recording plan. I researched available options (see below) rather than guessing.
+
+### Dataset research findings
+
+- **[UBFC-Phys](https://sites.google.com/view/ybenezeth/ubfc-phys)** (Meziati Sabour et al., 2021, *IEEE Trans. Affective Computing*) — **primary dataset**. 56 subjects × 3 tasks = 168 videos (~1024×1024 @35Hz): T1 = rest/baseline, T2 = speech (social stress), T3 = mental arithmetic (stress) — a Trier Social Stress Test variant. Includes wristband **BVP** (pulse ground truth) + **EDA** + pre/post **self-reported anxiety scores** per task. Free via IEEE DataPort with a free account (no paid EULA, just citation). This maps almost exactly onto the project's Relaxed/Moderate/High scheme, and published work on this exact dataset reports ~85% stress-classification accuracy from remote pulse-rate-variability features alone — strong validation this is the right fit.
+- **UBFC-rPPG** (Bobbia et al., 2017) — **optional secondary set**, used only to sanity-check the rPPG algorithm's accuracy (42 webcam videos with contact pulse-oximeter ground truth, no stress task/labels). Access is via emailing the dataset authors for a Google Drive link — slower, not blocking, safe to skip if time is short.
+- Ruled out: **SWELL-KW** — does not distribute raw facial video, only pre-extracted FaceReader features, so it can't feed our own rPPG/EAR pipeline. **CAST-Phys** — valence/arousal emotion labels (not a clean stress scale) and requires a signed EULA.
+
+Both datasets must be **downloaded manually by the student** (gated behind a free account / an email request) — the pipeline code assumes raw videos already exist locally and never tries to fetch them itself.
+
+## What "done" looks like for Phase 1
+
+A `data/processed/features.csv` (+ subject-wise `train/val/test` splits) with one row per (subject, task, 60-second window) containing fused HRV features (from our CHROM rPPG implementation) + behavioral features (blink rate, EAR stats, from MediaPipe) + a Relaxed/Moderate/High label — ready to hand to a Phase 2 model-training step. Plus an EDA report and an rPPG-accuracy validation report as evidence the pipeline is trustworthy.
+
+## Repository structure
+
+```
+majorpresage/
+├── README.md                 # setup, manual dataset download steps, Presage-substitution note, data dictionary
+├── requirements.txt
+├── .gitignore                # data/raw, data/interim, outputs/, video files, __pycache__
+├── pyproject.toml            # makes src/stresspipe pip-installable (-e .) so scripts/tests import cleanly
+├── config/config.yaml        # single source of truth: paths, EAR threshold, rPPG band, window/stride, labeling
+├── data/
+│   ├── raw/                  # student populates manually: raw/ubfc_phys/..., raw/ubfc_rppg/...
+│   ├── interim/               # cached per-video per-frame traces (parquet) — expensive CV pass runs once
+│   └── processed/            # manifest.csv, features.csv/.parquet, splits/
+├── src/stresspipe/
+│   ├── config.py, video_io.py, face_mesh.py, windowing.py, labeling.py, pipeline.py, split.py
+│   ├── datasets/              # base.py, ubfc_phys.py, ubfc_rppg.py, build_manifest.py
+│   ├── behavioral/            # ear.py, blink_detector.py, features.py
+│   ├── physiological/         # roi.py, rppg_chrom.py, rppg_pos.py, signal_processing.py, hrv_features.py
+│   └── validation/            # rppg_validate.py
+├── scripts/                   # 01_build_manifest.py ... 06_eda_report.py (thin CLI wrappers around src/)
+├── notebooks/00_eda.ipynb
+├── tests/                      # unit tests, see Verification
+└── outputs/{figures,reports}/
+```
+
+`git init` + this structure will be created as part of setup.
+
+## Core pipeline design
+
+1. **Dataset loaders** (`datasets/ubfc_phys.py`, `ubfc_rppg.py`) glob raw folders into a common manifest schema (subject, task, video path, fps/duration probed from the file — never hardcoded, ground-truth signal path, self-report scores). Every file lookup fails soft (logs + flags a `notes` column) instead of crashing the whole discovery pass — the exact UBFC-Phys internal file naming is unknown until download, so path patterns are named constants at the top of the file for a one-line fix once real folders are inspected.
+
+2. **One shared MediaPipe Face Mesh pass per video** (`face_mesh.py`) produces a cached per-frame trace (EAR values + skin-ROI RGB means), so both paths look at identical frames and the expensive CV step runs once ever, not once per experiment.
+
+3. **Behavioral path**: standard 6-point EAR formula → blink detection (EAR below a calibrated threshold for a minimum duration, Soukupová & Čech style) → blink rate (per minute) + EAR mean/std per window.
+
+4. **Physiological path**: CHROM algorithm on the skin-ROI RGB trace → bandpass filter (0.7–4 Hz) → peak detection → RR intervals → HRV features (mean HR, SDNN, RMSSD, pNN50, LF/HF via Welch PSD). Hand-rolled formulas (not a black-box library) so they're defensible in the report; `neurokit2` used only as an optional cross-check inside the validation script. The known statistical caveat of computing frequency-domain HRV on 60s windows is documented and carried as a `hrv_freq_domain_reliable` flag column rather than silently ignored.
+
+5. **Windowing**: each video segmented into 60s windows (configurable stride/overlap) — matches the deployed app's capture duration and multiplies sample count from the modest 56-subject dataset.
+
+6. **Labeling** (`labeling.py`, strategy pattern): T1 → Relaxed always; T2/T3 → Moderate vs High split via the dataset's self-report anxiety scores (median or tertile split, thresholds computed at runtime from the real score distribution and logged for reproducibility — not hardcoded blindly). A simpler `TaskBasedLabeling` (T1/T2/T3 → Relaxed/Moderate/High directly) is included as a fallback if the self-report file turns out unusable. UBFC-rPPG rows are excluded from labels entirely and used only for validation.
+
+7. **Batch pipeline** (`pipeline.py`) runs both paths + labeling over every manifest row/window, with per-video error isolation (one bad file logs and continues, never aborts the batch), and writes `features.csv`/`.parquet`.
+
+8. **rPPG validation** (`validation/rppg_validate.py`): compares our CHROM-derived HR against each dataset's contact ground truth (BVP/PPG) → MAE/RMSE/Pearson r + Bland-Altman plot → `outputs/reports/rppg_validation_report.md`. This is the evidence that the Presage-SDK substitution is trustworthy before it's used to build training data.
+
+9. **Subject-wise train/val/test split** (`split.py`) — split by subject, not by window, to avoid leakage.
+
+10. **EDA report** (`scripts/06_eda_report.py`): class balance, feature distributions per class, missing/failed-detection rate, correlation heatmap.
+
+### Critical files to build first
+- `src/stresspipe/physiological/rppg_chrom.py` — the core algorithm; validate with a synthetic-signal unit test before trusting it on real video.
+- `src/stresspipe/face_mesh.py` — shared landmark extraction; get the EAR/ROI landmark index constants visually verified via a debug overlay early, since everything else depends on them being right.
+- `src/stresspipe/datasets/ubfc_phys.py` — will need a quick edit once the real download's folder layout is inspected.
+- `src/stresspipe/pipeline.py` and `labeling.py` — tie everything together into the final table.
+
+## Build order
+
+### Phase 0 — Data first, hard gate (no pipeline code until this passes)
+
+Nothing in "Core pipeline design" below gets built until this phase is complete. The point is to stop guessing about a dataset nobody has opened yet.
+
+0. **Minimal scaffold only**: repo folders, `git init`, `.gitignore`, README with a **manual download checklist** (create free IEEE DataPort account → search "UBFC-Phys" → download → extract into `data/raw/ubfc_phys/`). UBFC-rPPG (secondary/optional, email-gated) is deferred — not needed for this gate.
+1. **You download UBFC-Phys manually** (I can't do this part — needs your personal login):
+   - Go to `https://ieee-dataport.org`, click **Sign In / Create Account** (top right). Free account, no IEEE membership required — just an email + password.
+   - Search **"UBFC-Phys"**, or go directly to the dataset page: `https://ieee-dataport.org/open-access/ubfc-phys-2`.
+   - It's listed **Open Access** — download the files (this will be a large download, likely several GB across 168 videos at ~1024×1024).
+   - For now, download/extract to any convenient local folder (e.g. Downloads). Once the repo scaffold exists, move/extract the contents into `data/raw/ubfc_phys/`.
+2. **I write a standalone `scripts/00_audit_data.py`** (not the full pipeline — just an inspector) once files exist in `data/raw/ubfc_phys/`. It will:
+   - Walk the folder tree and print what's actually there (no assumptions about naming).
+   - Open a sample of videos with OpenCV, report real fps/resolution/frame count/duration.
+   - Check for ground-truth BVP/EDA files and a self-report score file per subject/task, and try to parse them.
+   - Tally subject/task counts and compare against the paper's claim (56 subjects × 3 tasks = 168 videos).
+   - Flag anything missing, corrupt, or structured differently than expected.
+3. **Checkpoint**: review the audit output together. Decide: (a) data is solid, proceed to Phase 1 pipeline build as designed, (b) data is usable but the loader assumptions in `datasets/ubfc_phys.py` need adjusting to match the real layout, or (c) data is inadequate/inaccessible and we need a fallback (e.g., self-recorded sessions, or a different dataset) — decided from real evidence, not guesswork.
+
+### Phase 1 — Pipeline build (only after Phase 0 passes)
+
+4. `video_io.py` + `face_mesh.py` (with the debug landmark-overlay helper) — verify visually on real sample videos from the audited data.
+5. Behavioral path (`ear.py`, `blink_detector.py`, `features.py`) — calibrate the EAR blink threshold by plotting one real subject's trace.
+6. Physiological path (`rppg_chrom.py`, `signal_processing.py`, `hrv_features.py`) — unit-test with synthetic sinusoids first, then run on real audited data.
+7. Dataset loader (`datasets/ubfc_phys.py`) + manifest builder — built directly against the real folder structure confirmed in the audit, not a guessed one.
+8. Windowing + labeling + main pipeline — smoke test on 2–3 subjects before the full 56-subject run.
+9. rPPG validation script (add UBFC-rPPG here too, if by this point it's been obtained), subject-wise split, EDA report.
+10. README data dictionary for the final `features.csv` schema, and a short note documenting the Presage SDK → CHROM substitution decision for the report/guide.
+
+## Verification
+
+- **Unit tests** (`tests/`, run in seconds, no data needed): EAR formula on synthetic open/closed eye points; CHROM chain recovers a known bpm from a synthetic sinusoidal RGB signal; hand-computed SDNN/RMSSD/pNN50 on a fixed RR series; windowing boundary math; labeling split thresholds on a synthetic manifest.
+- **Staged smoke test on 2–3 real subjects** before the full batch — at each stage there's a concrete "looks right" bar to check (e.g., face-detected fraction >90%, blink rate 5–30/min, resting HR 50–120bpm, CHROM-vs-ground-truth MAE roughly <10bpm, final table has low NaN rate and no empty label class). Only proceed to the full 56-subject run once these pass.
+- **rPPG validation report**: quantifies CHROM's accuracy against the datasets' real contact-sensor ground truth — this is the key piece of evidence for the report/guide that the open-source substitution for Presage SDK is sound.
+- **Final check**: inspect `features.csv` — row count matches expected windows, class balance across Relaxed/Moderate/High is reasonable, and `train/val/test` subject sets are disjoint.
+
+## Known issue: s8 (+ s9) flagged, peak-detector frozen (decided 2026-07-24, updated 2026-07-25)
+
+At 8 subjects, s8's rPPG validation was a severe outlier: 100% of its windows off by
+>10bpm from real BVP ground truth (mean error 22.8bpm), vs. 0-27% for every other subject
+(`outputs/reports/subject_trust_flags.csv`). Diagnosed as the CHROM peak detector likely
+double-counting a pronounced dicrotic-notch-like secondary bump in this subject's pulse
+waveform (visually confirmed in `outputs/figures/s8_t1_diagnostic.png`) — not a
+face-tracking failure (100% detection throughout) and not fixable by a quick parameter
+tweak without risking regressions on subjects that currently validate well (a simple
+window-to-window HR jump heuristic, tried first, did NOT cleanly separate s8 from good
+subjects like s2 — only the ground-truth-based per-window error does).
+
+At 10 subjects, **s9 also flagged** the same way (100% bad windows, mean error 30.7bpm —
+worse than s8). Its failure signature is different from s8's, though: uniformly elevated HR
+from the first window across all three tasks, not a within-video upward drift. Confirmed
+this is a real signal issue and not a side effect of the same-day memory-crash incident
+(below) by independently verifying s9's traces are frame-complete (6325/6325 all three
+tasks) and well-tracked (99-100% face detection) before trusting the validation result.
+
+**Decision: freeze `physiological/signal_processing.py` peak-detection parameters while
+data collection continues.** s8 and s9 are flagged (`trusted=False` in
+`subject_trust_flags.csv`), not deleted — behavioral/blink features are unaffected and
+remain usable; only rPPG/HRV features are suspect. Raw video is explicitly preserved (never
+delete raw video, only zips, for any subject) for reprocessing once a fix is validated.
+
+**Criteria before changing the peak detector:** once a larger cohort is collected, evaluate
+any proposed change (e.g. added minimum-prominence-relative-to-neighbors check, or a
+secondary-peak rejection rule) by re-running `scripts/04_validate_rppg.py` across **all**
+processed subjects' ground truth. Accept the change only if it improves aggregate MAE/RMSE/r
+without regressing subjects currently marked `trusted=True` — not just fixing s8/s9 in
+isolation. A fix should ideally explain *both* failure signatures (drift vs. uniform
+overestimate), not just one.
+
+## Known issue: memory-pressure caused silent trace truncation (2026-07-24/25)
+
+This machine has only ~7.3GB RAM. While processing s9/s10, a long-running
+`python scripts/03_run_pipeline.py` invocation hit real OOM errors after ~25-30 videos'
+worth of MediaPipe FaceLandmarker create/destroy cycles in one process — sometimes a loud
+crash, but at least once **silently**: OpenCV's `cap.read()` returned "no more frames"
+under memory pressure without raising an exception, so a truncated trace (4.4% of expected
+frames in the worst case) got cached as if complete, with zero error logged. Only caught by
+manually auditing every cached trace's frame count against `probe_video`'s expected count.
+
+**Fixes applied** (see README for full detail): `pipeline.get_or_compute_trace()` now
+requires `expected_n_frames` and raises `IncompleteTraceError` — refusing to cache — if a
+trace is <98% of expected length; it also re-validates existing cache files on read, so a
+stale bad cache from before this fix gets recomputed automatically. Added
+`scripts/05_process_one_video.py` to process one video per fresh process (guarantees full
+OS memory reclamation between videos) since bulk `03_run_pipeline.py` runs are not reliable
+on this machine once many videos need fresh processing in one invocation. All 30 existing
+traces were re-audited and confirmed complete after this incident. 3 new unit tests
+(`test_pipeline_cache.py`) cover the guard with a mocked truncated extraction.
+
+**Going forward:** prefer `scripts/05_process_one_video.py` per subject/task over the bulk
+pipeline script whenever more than a few videos need fresh (uncached) processing in one
+sitting.

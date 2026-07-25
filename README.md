@@ -1,0 +1,234 @@
+# Multi-Model Non-Contact Mental Stress Assessment
+
+Camera-based physiological (rPPG/HRV) + behavioral (blink rate/EAR) stress classification.
+This repo currently covers **Phase 1: data preparation only** — no ML model training, no
+Android app, no TFLite conversion yet. See `PLAN.md` for the full phase-1 design.
+
+## Known substitution: Presage SDK → open-source CHROM rPPG
+
+The original report specifies the commercial Presage SDK as the rPPG engine. We don't have
+a license for it, so Phase 1 uses an open-source rPPG algorithm (CHROM, de Haan & Jeanne
+2013) instead — swappable for Presage SDK later if a license is obtained.
+
+**This has been validated against real contact ground truth, not just assumed to work.**
+On UBFC-Phys subjects s1-s10, 150 windows (`outputs/reports/rppg_validation_report.md`):
+
+| Task | MAE vs. real BVP | Correlation (r) |
+|---|---|---|
+| T1 (rest, stationary) | 6.30 bpm | 0.73 |
+| T2 (speech, active) | 11.61 bpm | 0.52 |
+| T3 (arithmetic, active) | 9.69 bpm | 0.67 |
+
+Overall: MAE 9.20bpm, r=0.64 — pulled down mainly by **s8 and s9, both confirmed outliers**
+(see below). Per subject: s2/s3/s5/s10 show strong correlation (r=0.79-0.97, s10 is one of
+the best: MAE 2.4bpm), s1/s4/s6 weak/negative (r=-0.23 to -0.28), s7 weak positive (0.26),
+**s8 and s9 categorically different** (100% of windows off by >10bpm each — see below). This
+per-subject variability (excluding s8/s9) is actual evidence for why the project's
+multi-modal (rPPG + blink/EAR) design matters: the behavioral path doesn't share rPPG's
+motion-artifact and subject-dependent weaknesses, so fusing it in is expected to help exactly
+where HRV alone gets unreliable.
+
+### s8 and s9 flagged as untrusted (rPPG/HRV only) — see `PLAN.md` for full writeup
+
+`scripts/04_validate_rppg.py` computes a per-subject ground-truth-based trust flag
+(`outputs/reports/subject_trust_flags.csv`): fraction of windows with >10bpm error. **s8 and
+s9 are both 100%** (mean error 22.8 and 30.7bpm) vs. 0-27% for every other subject. s8 was
+diagnosed as the CHROM peak detector likely double-counting a pronounced dicrotic-notch-like
+secondary bump in its pulse waveform (`outputs/figures/s8_t1_diagnostic.png`) — drifting
+*upward within* each video. s9 fails differently: *uniformly* overestimated from the first
+window across all three tasks (e.g. T1 ~110-127bpm estimated vs. real ~96-101bpm) rather than
+drifting — a distinct failure mode, not the same bug repeating. Neither is a face-tracking
+failure (99-100% detection throughout both) or a data-corruption artifact from reprocessing
+(both have complete, verified frame counts). **Decision: peak-detection parameters remain
+frozen while data collection continues** (see the memory-crash writeup below — s9 was
+reprocessed multiple times for an unrelated reason, and its trace was independently verified
+complete before concluding this is a real signal issue, not leftover corruption). Both stay
+in the dataset (behavioral/blink features unaffected, only rPPG/HRV suspect), raw video
+preserved for both, any future detector change must be validated against the full cohort
+before being accepted. A general-purpose, ground-truth-free heuristic (`hr_range_flag` in
+`features.csv`) is also available for future subjects with no contact ground truth, though
+it's weaker signal than the trust flag above.
+
+### Separate issue: memory-pressure crashes while processing s9/s10 (2026-07-24/25)
+
+This machine has only ~7.3GB RAM. Processing many videos back-to-back within one long-running
+`python scripts/03_run_pipeline.py` invocation eventually hit real OOM errors — sometimes a
+loud crash (MediaPipe/XNNPack allocation failure), but at least once **silently**: OpenCV's
+`cap.read()` returned "no more frames" under memory pressure without raising an exception, so
+a truncated trace (as little as 4.4% of expected frames) got cached as if it were complete,
+with no error logged. Caught only by manually auditing cached trace frame counts against each
+video's expected count from `probe_video`.
+
+**Fixes applied:**
+- `pipeline.get_or_compute_trace()` now takes `expected_n_frames` and raises
+  `IncompleteTraceError` (refusing to cache) if a freshly-computed trace is <98% of expected
+  length — also re-validates existing cache files on read, so a stale truncated cache from
+  before this fix gets automatically recomputed rather than silently trusted. 3 new unit
+  tests (`test_pipeline_cache.py`) cover this directly with a mocked truncated extraction.
+- `scripts/05_process_one_video.py` — processes exactly one subject+task per fresh Python
+  process invocation, since isolating each video guarantees the OS fully reclaims memory
+  between videos (this is what actually got s9/s10 processed once the detector's own bulk
+  run started failing).
+- All 30 cached traces were re-audited frame-by-frame against expected counts after this
+  incident; all confirmed complete before regenerating `features.csv`.
+
+## Status
+
+- [x] UBFC-Phys s1-s10 downloaded, extracted, zips deleted after extraction from both
+      `data/raw/` and Downloads (~14GB/subject steady-state)
+- [x] Data audit passed (video specs, ground truth, self-report files all confirmed)
+- [x] Extraction pipeline built and validated end-to-end on real data
+- [x] rPPG (CHROM) validated against real BVP ground truth across 10 subjects
+- [x] Blink/EAR threshold calibrated against real data (0.09, see `data/interim/dev_scratch/ear_trace.png`)
+- [x] Subject-wise train/val/test split working (`split.py`, fixed a crash at exactly 3 subjects)
+- [x] Batch extraction script (`scripts/02_batch_extract.py`) — drop multiple subject zips in
+      `data/raw/`, one command extracts + deletes each
+- [x] Data-quality flagging (`quality.py`) — ground-truth-based subject trust flags +
+      ground-truth-free HR-range heuristic; s8 and s9 flagged, peak detector frozen (see above)
+- [x] Trace completeness guard (`IncompleteTraceError`) + per-video isolated processing
+      script (`scripts/05_process_one_video.py`) after a memory-pressure incident silently
+      truncated 2 traces (see above) — all 30 traces re-audited and confirmed complete
+- [x] 25/25 unit tests passing
+- [ ] More subjects — targeting ~15-20 for a real train/val/test split and stable label
+      distribution (label balance per subject is still noisy at n=10, e.g. some subjects get
+      0 "High" windows purely from where the median split falls)
+- [ ] Full 56-subject batch run (subject-count TBD based on time/storage tradeoffs) — likely
+      needs `scripts/05_process_one_video.py`-style isolation throughout given this machine's
+      limited RAM, not the bulk `03_run_pipeline.py` path
+- [ ] Re-evaluate peak-detection parameters once cohort is larger (see `PLAN.md` criteria)
+
+## Dataset: UBFC-Phys
+
+Primary dataset for Phase 1: **UBFC-Phys** (Meziati Sabour et al., 2021, *IEEE Trans.
+Affective Computing*). 56 subjects x 3 tasks (T1 = rest, T2 = speech, T3 = mental
+arithmetic — a Trier Social Stress Test variant), 168 videos, with wristband BVP + EDA
+ground truth (Empatica E4: BVP @64Hz, EDA @4Hz) and per-task self-reported anxiety scores
+(pre/post, one row per task in `selfReportedAnx_s<N>.csv`).
+
+Cite: Meziati Sabour, R., Benezeth, Y., De Oliveira, P., Chappé, J., & Yang, F. (2021).
+"UBFC-Phys: A Multimodal Database For Psychophysiological Studies Of Social Stress."
+*IEEE Transactions on Affective Computing*.
+
+### How to get more subjects
+
+1. Free account at https://ieee-dataport.org → UBFC-Phys dataset page
+   (https://ieee-dataport.org/open-access/ubfc-phys-2) → download `s<N>.zip` via the
+   regular browser download (AWS S3 access needs a paid subscription, not available on a
+   free account — use the plain "Download Files" list instead).
+2. Each zip is ~13-17GB. Save it into `data/raw/s<N>.zip`, then extract:
+   ```bash
+   python -c "import zipfile; zipfile.ZipFile('data/raw/s<N>.zip').extractall('data/raw/ubfc_phys/')"
+   ```
+3. Confirmed file layout inside each subject folder:
+   ```
+   s<N>/vid_s<N>_T{1,2,3}.avi              -- 1024x1024 @35.14Hz, 180s (3min) each
+   s<N>/bvp_s<N>_T{1,2,3}.csv              -- headerless, 64Hz BVP waveform
+   s<N>/eda_s<N>_T{1,2,3}.csv              -- headerless, 4Hz EDA trace
+   s<N>/info_s<N>.txt                      -- 5 lines: id, sex, group, date, time
+   s<N>/selfReportedAnx_s<N>.csv           -- headerless, 1 row per task: "pre,post"
+   ```
+
+### Optional secondary dataset: UBFC-rPPG
+
+Not currently used (UBFC-Phys's own BVP ground truth is sufficient for validation). Would
+be useful only for a larger/more diverse rPPG-accuracy cross-check. Access is by emailing
+the dataset authors (https://sites.google.com/view/ybenezeth/ubfcrppg) for a Google Drive
+link. Would go in `data/raw/ubfc_rppg/`.
+
+## Storage note
+
+`data/raw/` and `data/interim/` are NTFS junctions pointing to `C:\devdata\majorpresage\`,
+**outside** OneDrive's sync tree (this repo itself lives under `OneDrive\Desktop\...`).
+This is deliberate: raw video is large (~15GB/subject) and disposable (the cached per-frame
+trace under `data/interim/` is what actually matters after extraction), so it shouldn't get
+uploaded to OneDrive. Just use the normal `data/raw/...` paths in code and scripts — the
+junction makes it transparent. Only `data/processed/` (small, final outputs) lives directly
+in the synced repo folder.
+
+## Repo layout
+
+```
+config/config.yaml       # single source of truth: paths, EAR threshold, rPPG band, windowing, labeling
+data/raw/ubfc_phys/      # extracted subject folders (gitignored — large)
+data/interim/            # cached per-video per-frame traces (parquet, gitignored)
+data/processed/          # features.csv / features_all.csv (gitignored)
+models/                  # MediaPipe face_landmarker.task model file (downloaded, gitignored)
+src/stresspipe/          # pipeline package
+  face_mesh.py            # shared MediaPipe pass: EAR + skin-ROI RGB extraction
+  behavioral/              # ear.py, blink_detector.py, features.py
+  physiological/           # rppg_chrom.py, signal_processing.py, hrv_features.py
+  datasets/ubfc_phys.py    # dataset loader -> manifest
+  labeling.py              # Relaxed/Moderate/High assignment strategies
+  pipeline.py               # ties it together -> features.csv
+  windowing.py, split.py, config.py
+  validation/rppg_validate.py
+scripts/                 # 00_audit_data.py ... 07_robust_batch_process.py (see Running section)
+tests/                    # 26 unit tests (EAR, CHROM, HRV, windowing, labeling, split, quality,
+                          # pipeline-cache guard, memory_utils) -- synthetic data, no real video needed
+outputs/                 # figures, reports (gitignored)
+```
+
+## `data/processed/features.csv` schema
+
+One row per (subject, task, 60-second window, 30s stride):
+
+| Column | Meaning |
+|---|---|
+| `dataset`, `subject_id`, `task`, `window_idx`, `window_start_sec`, `window_end_sec` | identifiers |
+| `mean_hr_bpm`, `sdnn_ms`, `rmssd_ms`, `pnn50_pct`, `lf_power`, `hf_power`, `lf_hf_ratio` | HRV features from CHROM rPPG |
+| `hrv_freq_domain_reliable` | False for 60s windows (Task Force 1996 recommends ≥5min for stable LF/HF) — informative-but-noisy, not a hard filter |
+| `n_peaks_detected` | pulse peaks found in the window; sanity-check against `mean_hr_bpm` |
+| `blink_count`, `blink_rate_per_min`, `ear_mean`, `ear_std`, `ear_min` | behavioral features |
+| `frac_frames_face_detected` | data quality; low values mean MediaPipe lost the face |
+| `hr_range_bpm`, `hr_range_flag` | ground-truth-free quality heuristic: max-min `mean_hr_bpm` within the same subject+task video; flagged if >15bpm. Weaker signal than `outputs/reports/subject_trust_flags.csv` (ground-truth-based) — see the s8 writeup above |
+| `self_report_pre`, `self_report_post` | per-task anxiety self-report (used by the labeling strategy) |
+| `label` | Relaxed / Moderate / High |
+| `has_label` | False for rows the labeling strategy couldn't assign (kept in `features_all.csv` only) |
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv/Scripts/activate       # or `source .venv/Scripts/activate` in Git Bash
+pip install -r requirements.txt
+pip install -e .
+```
+
+Also needs the MediaPipe face landmark model (not in the pip package):
+```bash
+curl -L -o models/face_landmarker.task \
+  https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+```
+
+## Running
+
+```bash
+python scripts/00_audit_data.py data/raw/s1.zip      # inspect a subject zip before trusting it
+python scripts/02_batch_extract.py                     # extract any *.zip sitting in data/raw/, delete after
+python scripts/07_robust_batch_process.py              # regenerate all missing/incomplete traces (see below)
+python scripts/03_run_pipeline.py                       # build manifest -> features.csv (~19min/subject if uncached)
+python scripts/04_validate_rppg.py                     # CHROM vs real BVP ground truth
+python scripts/06_eda_report.py                        # class balance, distributions, correlation
+pytest tests/ -v                                        # 26 unit tests, synthetic data, seconds not minutes
+```
+
+### `scripts/07_robust_batch_process.py` — automated, memory-aware processing
+
+Replaces manually checking memory before every video (what we did by hand for s1-s10).
+Finds every (subject, task) without a complete cached trace, and for each one: checks free
+"available commit" memory via `memory_utils.get_memory_status()` (ctypes
+`GlobalMemoryStatusEx`, same API Task Manager uses), waits up to 5 minutes if below 1.5GB
+(polling every 20s), then runs it in an isolated subprocess. On failure, retries up to 4
+times with a 15s pause between attempts (re-checking memory each time) before giving up and
+flagging that video for manual attention — everything else in the batch keeps going
+regardless. Safe to interrupt and re-run: already-complete traces are skipped.
+
+The 1.5GB threshold and retry counts are empirical, calibrated from the 2026-07-25
+reproducibility check (processing succeeded consistently above ~1.9GB available commit
+memory, failed below ~1.3GB, on this specific 7.3GB-RAM machine) — adjust
+`MIN_SAFE_AVAIL_GB` in the script if running on different hardware.
+
+Note: MediaPipe processing is CPU-bound at ~60ms/frame (~6.4 min per 3-minute video). The
+very first run in a fresh process occasionally hits a long stall (~70min observed once) from
+MediaPipe's telemetry uploader failing to reach Google's servers and retrying with a long
+timeout — harmless but slow; it has not recurred on any subsequent run.
