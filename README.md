@@ -11,43 +11,45 @@ a license for it, so Phase 1 uses an open-source rPPG algorithm (CHROM, de Haan 
 2013) instead — swappable for Presage SDK later if a license is obtained.
 
 **This has been validated against real contact ground truth, not just assumed to work.**
-On UBFC-Phys subjects s1-s10, 150 windows (`outputs/reports/rppg_validation_report.md`):
+On the full UBFC-Phys cohort, s1-s20, 300 windows (`outputs/reports/rppg_validation_report.md`):
 
 | Task | MAE vs. real BVP | Correlation (r) |
 |---|---|---|
-| T1 (rest, stationary) | 6.30 bpm | 0.73 |
-| T2 (speech, active) | 11.61 bpm | 0.52 |
-| T3 (arithmetic, active) | 9.69 bpm | 0.67 |
+| T1 (rest, stationary) | 3.99 bpm | 0.74 |
+| T2 (speech, active) | 11.07 bpm | 0.44 |
+| T3 (arithmetic, active) | 8.46 bpm | 0.51 |
 
-Overall: MAE 9.20bpm, r=0.64 — pulled down mainly by **s8 and s9, both confirmed outliers**
-(see below). Per subject: s2/s3/s5/s10 show strong correlation (r=0.79-0.97, s10 is one of
-the best: MAE 2.4bpm), s1/s4/s6 weak/negative (r=-0.23 to -0.28), s7 weak positive (0.26),
-**s8 and s9 categorically different** (100% of windows off by >10bpm each — see below). This
-per-subject variability (excluding s8/s9) is actual evidence for why the project's
-multi-modal (rPPG + blink/EAR) design matters: the behavioral path doesn't share rPPG's
-motion-artifact and subject-dependent weaknesses, so fusing it in is expected to help exactly
-where HRV alone gets unreliable.
+Overall: MAE 7.84bpm, r=0.54 — pulled down mainly by **s8, s9, and s14, all confirmed
+outliers** (see below). 17 of 20 subjects (85%) are trusted; MAE across trusted-only
+subjects is well under the overall figure since the 3 flagged subjects each run 17-31bpm
+error. This per-subject variability (excluding the flagged 3) is actual evidence for why
+the project's multi-modal (rPPG + blink/EAR) design matters: the behavioral path doesn't
+share rPPG's motion-artifact and subject-dependent weaknesses, so fusing it in is expected
+to help exactly where HRV alone gets unreliable.
 
-### s8 and s9 flagged as untrusted (rPPG/HRV only) — see `PLAN.md` for full writeup
+### s8, s9, and s14 flagged as untrusted (rPPG/HRV only) — see `PLAN.md` for full writeup
 
 `scripts/04_validate_rppg.py` computes a per-subject ground-truth-based trust flag
 (`outputs/reports/subject_trust_flags.csv`): fraction of windows with >10bpm error. **s8 and
-s9 are both 100%** (mean error 22.8 and 30.7bpm) vs. 0-27% for every other subject. s8 was
-diagnosed as the CHROM peak detector likely double-counting a pronounced dicrotic-notch-like
-secondary bump in its pulse waveform (`outputs/figures/s8_t1_diagnostic.png`) — drifting
-*upward within* each video. s9 fails differently: *uniformly* overestimated from the first
-window across all three tasks (e.g. T1 ~110-127bpm estimated vs. real ~96-101bpm) rather than
-drifting — a distinct failure mode, not the same bug repeating. Neither is a face-tracking
-failure (99-100% detection throughout both) or a data-corruption artifact from reprocessing
-(both have complete, verified frame counts). **Decision: peak-detection parameters remain
-frozen while data collection continues** (see the memory-crash writeup below — s9 was
-reprocessed multiple times for an unrelated reason, and its trace was independently verified
-complete before concluding this is a real signal issue, not leftover corruption). Both stay
-in the dataset (behavioral/blink features unaffected, only rPPG/HRV suspect), raw video
-preserved for both, any future detector change must be validated against the full cohort
-before being accepted. A general-purpose, ground-truth-free heuristic (`hr_range_flag` in
-`features.csv`) is also available for future subjects with no contact ground truth, though
-it's weaker signal than the trust flag above.
+s9 are both 100%** (mean error 22.8 and 30.7bpm), **s14 is 66.7%** (mean error 17.7bpm, r
+-0.61) vs. 0-47% for every other subject. s8 was diagnosed as the CHROM peak detector likely
+double-counting a pronounced dicrotic-notch-like secondary bump in its pulse waveform
+(`outputs/figures/s8_t1_diagnostic.png`) — drifting *upward within* each video. s9 fails
+differently: *uniformly* overestimated from the first window across all three tasks (e.g. T1
+~110-127bpm estimated vs. real ~96-101bpm) rather than drifting. s14 is a third distinct
+signature (negative correlation with ground truth) found once the cohort reached 14
+subjects. None are face-tracking failures (99-100% detection throughout) or data-corruption
+artifacts (all have complete, verified frame counts) — three independent real signal issues,
+not the same bug repeating. **Decision: peak-detection parameters remain frozen while data
+collection continues** (see the memory-crash writeup below — s9 was reprocessed multiple
+times for an unrelated reason, and its trace was independently verified complete before
+concluding this is a real signal issue, not leftover corruption). All three stay in the
+dataset (behavioral/blink features unaffected, only rPPG/HRV suspect), raw video preserved
+for all three, any future detector change must be validated against the full cohort before
+being accepted — see `PLAN.md`'s explicit re-evaluation criteria, not yet acted on. A
+general-purpose, ground-truth-free heuristic (`hr_range_flag` in `features.csv`) is also
+available for future subjects with no contact ground truth, though it's weaker signal than
+the trust flag above.
 
 ### Separate issue: memory-pressure crashes while processing s9/s10 (2026-07-24/25)
 
@@ -74,20 +76,24 @@ video's expected count from `probe_video`.
 
 ## Status
 
-- [x] UBFC-Phys s1-s11 downloaded, extracted, zips deleted after extraction from both
-      `data/raw/` and Downloads (~14-18GB/subject steady-state while raw video is kept)
+- [x] UBFC-Phys s1-s20 downloaded, extracted, processed, zips deleted after extraction from
+      both `data/raw/` and Downloads (raw video also deleted post-validation for all
+      cleanly-trusted subjects — see retention policy below; ~14-18GB/subject steady-state
+      only while raw video is briefly kept)
 - [x] Data audit passed (video specs, ground truth, self-report files all confirmed)
 - [x] Extraction pipeline built and validated end-to-end on real data
-- [x] rPPG (CHROM) validated against real BVP ground truth across 11 subjects
+- [x] rPPG (CHROM) validated against real BVP ground truth across all 20 subjects — 17/20
+      (85%) trusted, see table above and `outputs/reports/subject_trust_flags.csv`
 - [x] Blink/EAR threshold calibrated against real data (0.09, see `data/interim/dev_scratch/ear_trace.png`)
-- [x] Subject-wise train/val/test split working (`split.py`, fixed a crash at exactly 3 subjects)
+- [x] Subject-wise train/val/test split actually run (`scripts/09_run_split.py`) — 14 train /
+      3 val / 3 test subjects, written to `data/processed/splits/{train,val,test}.csv`
 - [x] Batch extraction script (`scripts/02_batch_extract.py`) — drop multiple subject zips in
       `data/raw/`, one command extracts + deletes each
 - [x] Data-quality flagging (`quality.py`) — ground-truth-based subject trust flags +
-      ground-truth-free HR-range heuristic; s8 and s9 flagged, peak detector frozen (see above)
+      ground-truth-free HR-range heuristic; s8, s9, s14 flagged, peak detector frozen (see above)
 - [x] Trace completeness guard (`IncompleteTraceError`) + per-video isolated processing
       script (`scripts/05_process_one_video.py`) after a memory-pressure incident silently
-      truncated 2 traces (see above) — all 30 traces re-audited and confirmed complete
+      truncated 2 traces (see above) — all traces re-audited and confirmed complete
 - [x] Automated memory-aware batch processor (`scripts/07_robust_batch_process.py`) —
       no more manual memory checks before each subject
 - [x] Raw-video retention policy: delete after clean validation, keep only for
@@ -96,12 +102,18 @@ video's expected count from `probe_video`.
       from `features.csv`; caught immediately via git diff, fixed, verified bit-identical
 - [x] Git tracking `features.csv`/reports/figures on purpose — real version history
       instead of silent overwrites (initial commit `986dd22`)
+- [x] Standalone own-recording test tool (`scripts/08_test_own_recording.py`) — runs the same
+      pipeline on an arbitrary video outside the dataset manifest, for real-world (phone/
+      webcam) plausibility checks with no ground truth (see `outputs/reports/own_recording_test_report.md`)
 - [x] 30/30 unit tests passing
-- [ ] More subjects — targeting ~15-20 for a real train/val/test split and stable label
-      distribution (label balance per subject is still noisy at n=11, e.g. some subjects get
-      0 "High" windows purely from where the median split falls)
-- [ ] Full 56-subject batch run (subject-count TBD based on time/storage tradeoffs)
-- [ ] Re-evaluate peak-detection parameters once cohort is larger (see `PLAN.md` criteria)
+- [x] ~~More subjects — targeting ~15-20~~ — reached 20, target met; label balance per
+      subject is still noisy in places (some subjects get 0 "High" windows purely from where
+      the median split falls) — expected behavior of a per-subject median split, not a bug
+- [ ] Full 56-subject batch run — not planned; 20 subjects was the agreed Phase 1 target,
+      further scaling is a Phase 2 decision, not a blocker here
+- [ ] Re-evaluate peak-detection parameters now that the cohort is 20 subjects (see `PLAN.md`
+      criteria) — deliberately not yet attempted, to avoid scope creep at the end of Phase 1;
+      revisit only if/when Phase 2 model performance motivates it
 
 ## Dataset: UBFC-Phys
 
@@ -168,10 +180,10 @@ src/stresspipe/          # pipeline package
   pipeline.py               # ties it together -> features.csv
   windowing.py, split.py, config.py
   validation/rppg_validate.py
-scripts/                 # 00_audit_data.py ... 07_robust_batch_process.py (see Running section)
-tests/                    # 26 unit tests (EAR, CHROM, HRV, windowing, labeling, split, quality,
-                          # pipeline-cache guard, memory_utils) -- synthetic data, no real video needed
-outputs/                 # figures, reports (gitignored)
+scripts/                 # 00_audit_data.py ... 09_run_split.py (see Running section)
+tests/                    # 30 unit tests (EAR, CHROM, HRV, windowing, labeling, split, quality,
+                          # pipeline-cache guard, manifest, memory_utils) -- synthetic data, no real video needed
+outputs/                 # figures, reports (features.csv/reports/figures tracked in git; raw logs gitignored)
 ```
 
 ## `data/processed/features.csv` schema
@@ -190,6 +202,11 @@ One row per (subject, task, 60-second window, 30s stride):
 | `self_report_pre`, `self_report_post` | per-task anxiety self-report (used by the labeling strategy) |
 | `label` | Relaxed / Moderate / High |
 | `has_label` | False for rows the labeling strategy couldn't assign (kept in `features_all.csv` only) |
+
+`data/processed/splits/{train,val,test}.csv` hold the same columns, subject-wise split
+(70/15/15 by subject count — 14/3/3 of 20 subjects, seed 42) via `scripts/09_run_split.py`.
+Split assignment ignores trust flags — s8/s9/s14 (flagged) can land in any split; filter on
+`subject_trust_flags.csv` downstream if Phase 2 training should exclude them.
 
 ## Setup
 
@@ -215,7 +232,9 @@ python scripts/07_robust_batch_process.py              # regenerate all missing/
 python scripts/03_run_pipeline.py                       # build manifest -> features.csv (~19min/subject if uncached)
 python scripts/04_validate_rppg.py                     # CHROM vs real BVP ground truth
 python scripts/06_eda_report.py                        # class balance, distributions, correlation
-pytest tests/ -v                                        # 26 unit tests, synthetic data, seconds not minutes
+python scripts/09_run_split.py                         # subject-wise train/val/test split -> data/processed/splits/
+python scripts/08_test_own_recording.py video1.mp4 ...  # plausibility-test the pipeline on an arbitrary video (no ground truth)
+pytest tests/ -v                                        # 30 unit tests, synthetic data, seconds not minutes
 ```
 
 ### `scripts/07_robust_batch_process.py` — automated, memory-aware processing
