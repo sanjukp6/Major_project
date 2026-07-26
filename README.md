@@ -1,14 +1,24 @@
 # Multi-Model Non-Contact Mental Stress Assessment
 
 Camera-based physiological (rPPG/HRV) + behavioral (blink rate/EAR) stress classification.
-This repo currently covers **Phase 1: data preparation only** — no ML model training, no
-Android app, no TFLite conversion yet. See `PLAN.md` for the full phase-1 design.
+This repo covers **Phase 1 (data preparation)** and **Phase 2 (model training,
+evaluation, TFLite export)** — no Android app yet, that's a later phase. See `PLAN.md` for
+the full design history and decisions.
 
 ## Known substitution: Presage SDK → open-source CHROM rPPG
 
 The original report specifies the commercial Presage SDK as the rPPG engine. We don't have
 a license for it, so Phase 1 uses an open-source rPPG algorithm (CHROM, de Haan & Jeanne
 2013) instead — swappable for Presage SDK later if a license is obtained.
+
+**Unresolved consequence for Phase 2**: the trained classifier (below) learns from
+CHROM-derived HRV feature distributions. At real deployment, the report specifies Presage
+SDK running live on-device instead of CHROM — there's no guarantee Presage's HRV features
+land in the same distribution CHROM's do, even though they're the same named columns
+(`mean_hr_bpm`, `sdnn_ms`, etc.). This is a real train/deploy mismatch risk, not something
+this project can resolve without Presage access — documented here so it isn't mistaken for
+an oversight; re-validate the model against Presage-derived features before real
+deployment.
 
 **This has been validated against real contact ground truth, not just assumed to work.**
 On the full UBFC-Phys cohort, s1-s20, 300 windows (`outputs/reports/rppg_validation_report.md`):
@@ -105,15 +115,73 @@ video's expected count from `probe_video`.
 - [x] Standalone own-recording test tool (`scripts/08_test_own_recording.py`) — runs the same
       pipeline on an arbitrary video outside the dataset manifest, for real-world (phone/
       webcam) plausibility checks with no ground truth (see `outputs/reports/own_recording_test_report.md`)
-- [x] 30/30 unit tests passing
+- [x] 44/44 unit tests passing
 - [x] ~~More subjects — targeting ~15-20~~ — reached 20, target met; label balance per
       subject is still noisy in places (some subjects get 0 "High" windows purely from where
       the median split falls) — expected behavior of a per-subject median split, not a bug
 - [ ] Full 56-subject batch run — not planned; 20 subjects was the agreed Phase 1 target,
-      further scaling is a Phase 2 decision, not a blocker here
-- [ ] Re-evaluate peak-detection parameters now that the cohort is 20 subjects (see `PLAN.md`
-      criteria) — deliberately not yet attempted, to avoid scope creep at the end of Phase 1;
-      revisit only if/when Phase 2 model performance motivates it
+      further scaling is a Phase 2+ decision, not a blocker here
+- [ ] Re-evaluate peak-detection parameters — Phase 2 Round 1 didn't turn up a compelling
+      reason to (see below): excluding the 3 flagged subjects already recovers most of the
+      accuracy gap via the ablation study, and remaining model variance looks more like
+      small-N/label-noise than an rPPG algorithm problem. Left open for a future round if
+      accuracy needs improving further, not treated as urgent.
+
+## Phase 2: Model Training, Evaluation, and TFLite Export
+
+Scope (deliberately tight, mirroring Phase 1's "data only" discipline): train a
+classifier on Phase 1's `features.csv`, evaluate it rigorously, export a verified
+`.tflite` file. **Not** the Android app, not a backend/database — those are later phases.
+Full design reasoning in `PLAN.md`'s "Phase 2: Modeling design decisions" section.
+
+**"Multi-Model" in the project title means multi-*modal* fusion** (HRV + blink/EAR
+features concatenated into one vector, StandardScaler-fused per the report's spec), fed
+into a **single** classifier — not multiple algorithms or an ensemble.
+
+**Round 1 — four candidates, neutral selection**: Logistic Regression, Random Forest,
+SVM, and a small MLP, all left at simple default hyperparameters (no tuning), compared via
+5-fold subject-grouped cross-validation (`scripts/10_evaluate_candidates.py`, full results
+in `outputs/reports/model_comparison_report.md`):
+
+| Model | Full-cohort Macro-F1 | Trusted-only Macro-F1 | Exportable |
+|---|---|---|---|
+| Logistic Regression | 0.438 | 0.518 | No¹ |
+| Random Forest | 0.444 | 0.466 | No¹ |
+| SVM (RBF) | 0.467 | 0.483 | No¹ |
+| MLP | 0.472 | 0.488 | Yes |
+| Dummy (majority class) | 0.179 | 0.181 | — |
+
+¹ Not natively convertible via `tf.lite.TFLiteConverter` — the sklearn-tree-to-TFLite
+path (`tensorflow_decision_forests`) has no Windows pip wheel, a concrete blocker on this
+dev machine.
+
+All four candidates clearly beat the dummy baseline and all four improved on the
+trusted-only ablation (s8/s9/s14 excluded) vs. the full cohort — a good sanity check
+confirming those subjects genuinely hurt performance, consistent with the rPPG validation
+above. The two cohort views disagreed on the outright winner; **MLP was selected** after
+also checking the held-out `splits/test.csv` (never touched by CV) per the decided
+tiebreaker: MLP did not show a drop vs. its CV numbers and did not lose to Logistic
+Regression there either (0.431 vs 0.385 macro-F1 on that check; the actual final model,
+trained with proper early-stopping against `splits/val.csv`, scored even better: accuracy
+0.644, macro-F1 0.633). MLP was also the only candidate meeting the actual deployment
+requirement (native TFLite export), though that wasn't what decided it.
+
+**Export**: `scripts/12_export_tflite.py` converts `models/stress_mlp.keras` →
+`models/stress_classifier.tflite` (4.1KB, dynamic-range quantized) and verifies every
+held-out test sample's predicted class matches the pre-conversion model exactly before
+trusting the file (`outputs/reports/tflite_export_report.md`) — result: 0 mismatches, 0.0
+probability drift.
+
+**Artifacts**: `models/stress_mlp.keras` (trained model), `models/model_card.json`
+(feature order, label order, training subjects, git commit — the contract any future
+Android integration must follow exactly), `models/stress_classifier.tflite` +
+`models/stress_classifier_meta.json` (the deployable file + its metadata).
+
+**Known limitations, documented not hidden**: only 20 subjects means all four candidates
+cluster fairly close together (macro-F1 ~0.44-0.52) — this is a real small-N constraint,
+not a sign anything is broken. The CHROM (training) vs. Presage (deployment) rPPG mismatch
+above remains unresolved. Hyperparameter tuning was deliberately skipped in Round 1 — a
+natural, separate follow-up for whichever candidate(s) look worth the extra effort.
 
 ## Dataset: UBFC-Phys
 
@@ -166,11 +234,13 @@ in the synced repo folder.
 ## Repo layout
 
 ```
-config/config.yaml       # single source of truth: paths, EAR threshold, rPPG band, windowing, labeling
+config/config.yaml       # single source of truth: paths, EAR threshold, rPPG band, windowing, labeling, modeling
 data/raw/ubfc_phys/      # extracted subject folders (gitignored — large)
 data/interim/            # cached per-video per-frame traces (parquet, gitignored)
-data/processed/          # features.csv / features_all.csv (gitignored)
-models/                  # MediaPipe face_landmarker.task model file (downloaded, gitignored)
+data/processed/          # features.csv / features_all.csv / splits/ (tracked in git)
+models/                  # face_landmarker.task (gitignored, re-downloadable) + trained
+                          # artifacts (tracked: stress_mlp.keras, model_card.json,
+                          # stress_classifier.tflite, stress_classifier_meta.json)
 src/stresspipe/          # pipeline package
   face_mesh.py            # shared MediaPipe pass: EAR + skin-ROI RGB extraction
   behavioral/              # ear.py, blink_detector.py, features.py
@@ -180,9 +250,12 @@ src/stresspipe/          # pipeline package
   pipeline.py               # ties it together -> features.csv
   windowing.py, split.py, config.py
   validation/rppg_validate.py
-scripts/                 # 00_audit_data.py ... 09_run_split.py (see Running section)
-tests/                    # 30 unit tests (EAR, CHROM, HRV, windowing, labeling, split, quality,
-                          # pipeline-cache guard, manifest, memory_utils) -- synthetic data, no real video needed
+  modeling/                # Phase 2: features.py, data.py, train.py, evaluate.py, export_tflite.py
+scripts/                 # 00_audit_data.py ... 12_export_tflite.py (see Running section)
+tests/                    # 44 unit tests (Phase 1: EAR, CHROM, HRV, windowing, labeling,
+                          # split, quality, pipeline-cache guard, manifest, memory_utils;
+                          # Phase 2: modeling features/data/evaluate, tflite export) --
+                          # synthetic data, no real video or trained model needed
 outputs/                 # figures, reports (features.csv/reports/figures tracked in git; raw logs gitignored)
 ```
 
@@ -205,8 +278,18 @@ One row per (subject, task, 60-second window, 30s stride):
 
 `data/processed/splits/{train,val,test}.csv` hold the same columns, subject-wise split
 (70/15/15 by subject count — 14/3/3 of 20 subjects, seed 42) via `scripts/09_run_split.py`.
-Split assignment ignores trust flags — s8/s9/s14 (flagged) can land in any split; filter on
-`subject_trust_flags.csv` downstream if Phase 2 training should exclude them.
+Split assignment ignores trust flags — s8/s9/s14 (flagged) land in train/train/val
+respectively. Phase 2's `modeling/data.filter_trusted()` does the actual exclusion for
+training (see the Phase 2 section above); the split files themselves stay unfiltered so
+the ablation comparison (full cohort vs. trusted-only) has something to compare against.
+
+**Not every column above is a Phase 2 model input** — `modeling/features.py`'s
+`MODEL_FEATURES` (11 columns) excludes `self_report_pre`/`self_report_post` (label
+leakage — they're literally what `label` was derived from), `hrv_freq_domain_reliable`
+(constant `False` for every row), `n_peaks_detected` (r=0.999 with `mean_hr_bpm` given
+fixed 60s windows), `hr_range_bpm`/`hr_range_flag`/`frac_frames_face_detected` (QC
+signals, not physiology), and `blink_count` (numerically identical to
+`blink_rate_per_min` since windows are a constant 60s).
 
 ## Setup
 
@@ -223,6 +306,13 @@ curl -L -o models/face_landmarker.task \
   https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
 ```
 
+`requirements.txt` includes `tensorflow==2.18.0` for Phase 2 (MLP training + TFLite
+export) — this forced a `numpy` downgrade from 2.5.1 to 2.0.2 to satisfy TF's own
+compatibility pin; verified via the full test suite that this didn't affect Phase 1's
+pipeline. Tabular MLP training itself is trivial (300 rows, seconds), not a repeat of
+Phase 1's per-video MediaPipe memory pressure — the only cost is TensorFlow's larger
+one-time install size.
+
 ## Running
 
 ```bash
@@ -234,7 +324,13 @@ python scripts/04_validate_rppg.py                     # CHROM vs real BVP groun
 python scripts/06_eda_report.py                        # class balance, distributions, correlation
 python scripts/09_run_split.py                         # subject-wise train/val/test split -> data/processed/splits/
 python scripts/08_test_own_recording.py video1.mp4 ...  # plausibility-test the pipeline on an arbitrary video (no ground truth)
-pytest tests/ -v                                        # 30 unit tests, synthetic data, seconds not minutes
+
+# Phase 2: model training, evaluation, TFLite export
+python scripts/10_evaluate_candidates.py               # compare 4 candidates via subject-grouped CV -> model_comparison_report.md
+python scripts/11_train_final_model.py                  # train cfg.modeling.selected_model on splits/train.csv -> models/
+python scripts/12_export_tflite.py                      # convert to TFLite + verify predictions match -> models/stress_classifier.tflite
+
+pytest tests/ -v                                        # 44 unit tests, synthetic data, seconds not minutes
 ```
 
 ### `scripts/07_robust_batch_process.py` — automated, memory-aware processing

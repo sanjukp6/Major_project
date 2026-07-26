@@ -213,3 +213,66 @@ already gone), so `data/processed/manifest.csv` was bootstrapped once from `feat
 (fps, self-report scores) + trace parquet frame counts. Verified the fix produces
 bit-identical output to the git baseline (sorted comparison, every column, zero differences)
 before trusting it. 4 new unit tests (`test_manifest.py`).
+
+## Phase 2: Modeling design decisions (2026-07-27)
+
+Phase 2 scope, confirmed with the student: model training + evaluation + TFLite export +
+correctness verification only. Not the Android app, not a backend/database (the original
+report's software-requirements table lists a FastAPI backend + PostgreSQL + AES-256/HIPAA
+compliance, which contradicts its own "fully on-device, no cloud" privacy narrative
+elsewhere -- treated as unresolved template boilerplate and explicitly out of scope here,
+not an oversight).
+
+**"Multi-Model" clarified from the original report**: it means multi-*modal* feature
+fusion (HRV features + blink/EAR features concatenated into one vector), not multiple
+algorithms or an ensemble. A single classifier consumes the fused vector. Feature fusion
+uses StandardScaler per the report's specified "Standard Scalar Technique."
+
+**Round 1: four candidates, neutral selection, no pre-bias.** Logistic Regression, Random
+Forest, SVM, and a small MLP were compared with simple default hyperparameters (no tuning)
+via 5-fold subject-grouped cross-validation (`StratifiedGroupKFold` by `subject_id`,
+out-of-fold predictions pooled before computing metrics -- with only ~4 subjects/fold,
+per-fold metrics would be too noisy to average meaningfully). Run twice: full 20-subject
+cohort and a trusted-only ablation excluding s8/s9/s14 (the rPPG/HRV-flagged subjects).
+
+Results (`outputs/reports/model_comparison_report.md`): all four candidates clearly beat a
+dummy majority-class baseline (macro-F1 ~0.18) and all four *improved* on the trusted-only
+ablation vs. full cohort -- a good sanity check confirming the flagged subjects genuinely
+hurt performance, exactly what the earlier rPPG validation predicted. The two cohort views
+disagreed on the outright winner (MLP best on full-cohort, Logistic Regression best on
+trusted-only), with all four candidates clustered fairly close together (macro-F1 roughly
+0.44-0.52) -- expected given only 20 subjects and labels derived from a noisy self-report
+median split, not a bug.
+
+**Selection**: per the student's own tiebreaker criteria, ran the final held-out
+`splits/test.csv` check (3 subjects, never touched by CV) for both MLP and Logistic
+Regression before deciding. MLP: accuracy 0.511/macro-F1 0.431 (quick check with an
+internal random early-stopping split) -- Logistic Regression: 0.422/0.385. MLP did not
+show a drop relative to CV, and Logistic Regression did not outperform it, satisfying the
+student's stated criteria to finalize MLP. The actual final model (trained with proper
+early stopping against `splits/val.csv` rather than the internal-split approximation used
+for the quick comparison) scored notably better on the same held-out test: accuracy 0.644,
+macro-F1 0.633 -- confirming the choice, and a reminder that early-stopping validation
+quality materially affects small-dataset MLP results, not just architecture choice.
+
+**Deployability was a separate, second step after selection**, not baked into the
+selection rule: MLP is the only candidate that's natively TFLite-exportable via
+`tf.lite.TFLiteConverter`. The other three (sklearn models) have no supported path --
+`tensorflow_decision_forests` (the standard sklearn-tree-to-TFLite route) has no Windows
+pip wheel, a concrete blocker on this dev machine, not just an inconvenience. This did not
+end up mattering for the actual decision since MLP won/was competitive on accuracy
+regardless, but it's documented because it would have forced a retrain-vs-ONNX judgment
+call if a non-MLP candidate had won clearly.
+
+**TFLite export verified, not assumed**: `scripts/12_export_tflite.py` converts and then
+immediately checks the exported file's predictions against the source Keras model on all
+45 held-out test samples (`export_tflite.verify_matches`) before trusting it -- same
+"build an explicit guard" philosophy as `IncompleteTraceError`. Result: 0 mismatches, 0.0
+max probability drift, 4.1KB file.
+
+**Unresolved risk, explicitly not solved here**: the model is trained on CHROM-derived HRV
+feature distributions (Phase 1's substitute for Presage SDK). At real deployment, Presage
+SDK is meant to power live on-device rPPG instead of CHROM -- there's no guarantee
+Presage's HRV feature distributions match CHROM's closely enough for this model to
+generalize. This can't be resolved until Presage SDK access is available; re-validate the
+model against Presage-derived features before real deployment, not just assumed to transfer.

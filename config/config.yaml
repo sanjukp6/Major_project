@@ -3,6 +3,7 @@ paths:
   interim_dir: data/interim
   processed_dir: data/processed
   model_path: models/face_landmarker.task
+  models_dir: models
 
 face_mesh:
   min_detection_confidence: 0.5
@@ -35,3 +36,45 @@ split:
   train_frac: 0.7
   val_frac: 0.15
   test_frac: 0.15
+
+modeling:
+  seed: 42
+  features: null   # null = use MODEL_FEATURES default from modeling/features.py; override
+                    # here with an explicit list to rerun an ablation without a code change
+  cv:
+    n_splits: 5
+    shuffle: true
+  candidates: ["logistic_regression", "random_forest", "svm", "mlp"]
+  # Round 1: simple, untuned defaults for every candidate -- a fair comparison, not a
+  # search. Hyperparameter tuning is a deliberate, separate Round 2 for whichever
+  # candidate(s) Round 1 shows are worth the extra effort.
+  logistic_regression:
+    max_iter: 1000
+  random_forest:
+    n_estimators: 200
+    max_depth: 6
+    min_samples_leaf: 2
+  svm:
+    kernel: rbf
+    C: 1.0
+    gamma: scale
+  mlp:
+    hidden_units: [16, 8]
+    dropout: 0.2
+    epochs: 200
+    batch_size: 16
+    early_stopping_patience: 20
+    learning_rate: 0.001
+  selected_model: mlp   # Decided 2026-07-27 after reading model_comparison_report.md: MLP
+                         # won full-cohort CV (macro-F1 0.472) and was a close 2nd on
+                         # trusted-only CV (0.488 vs Logistic Regression's 0.518); confirmed
+                         # via the held-out splits/test.csv check (MLP macro-F1 0.431 vs
+                         # LogReg 0.385 -- no drop, no reversal). Also the only candidate
+                         # that's natively TFLite-exportable, the actual deployment target.
+  ablation:
+    trust_flags_path: outputs/reports/subject_trust_flags.csv
+    train_on_trusted_only: false
+  export:
+    tflite_filename: stress_classifier.tflite
+    metadata_filename: stress_classifier_meta.json
+    optimize: true

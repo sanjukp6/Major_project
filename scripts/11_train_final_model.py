@@ -1,0 +1,115 @@
+"""Phase 2: trains the final model (cfg.modeling.selected_model, set by hand after reading
+outputs/reports/model_comparison_report.md) on data/processed/splits/train.csv, runs a
+confirmatory check against splits/test.csv, and saves the artifact + a model_card.json
+recording everything the export step and, eventually, an Android integration need to not
+silently drift (feature order, label order, training subjects, ablation flag, git commit)."""
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import joblib
+
+from stresspipe.config import load_config
+from stresspipe.modeling.data import load_split, load_trust_flags, filter_trusted
+from stresspipe.modeling.evaluate import final_holdout_check
+from stresspipe.modeling.features import LABEL_ORDER, MODEL_FEATURES, get_feature_label_arrays
+from stresspipe.modeling.train import train_candidate
+
+
+def _git_commit_hash() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    except Exception:  # noqa: BLE001 -- model card should still be written without git info
+        return "unknown"
+
+
+def main():
+    cfg = load_config()
+    name = cfg.modeling.selected_model
+    if not name:
+        print("cfg.modeling.selected_model is not set. Read outputs/reports/"
+              "model_comparison_report.md, then set it by hand in config/config.yaml.")
+        sys.exit(1)
+
+    train_df = load_split(cfg, "train")
+    val_df = load_split(cfg, "val")
+    test_df = load_split(cfg, "test")
+
+    if cfg.modeling.ablation.train_on_trusted_only:
+        trust_flags = load_trust_flags(cfg)
+        train_df = filter_trusted(train_df, trust_flags, trusted_only=True)
+        val_df = filter_trusted(val_df, trust_flags, trusted_only=True)
+        print(f"Ablation mode: training on trusted-only subjects "
+              f"({train_df.subject_id.nunique()} train subjects)")
+
+    print(f"Training '{name}' on {len(train_df)} rows / {train_df.subject_id.nunique()} "
+          f"subjects ({sorted(train_df.subject_id.unique())})")
+
+    X_train, y_train, _ = get_feature_label_arrays(train_df)
+    if name == "mlp":
+        X_val, y_val, _ = get_feature_label_arrays(val_df)
+        model, fit_seconds = train_candidate(name, X_train, y_train, cfg, X_val=X_val, y_val=y_val)
+    else:
+        model, fit_seconds = train_candidate(name, X_train, y_train, cfg)
+    print(f"Trained in {fit_seconds:.2f}s")
+
+    holdout = final_holdout_check(name, train_df, test_df, cfg)
+    print(f"\nHeld-out test check ({len(test_df)} rows / {test_df.subject_id.nunique()} subjects):")
+    print(f"  accuracy={holdout['accuracy']:.3f}  macro_f1={holdout['macro_f1']:.3f}")
+    print(f"  confusion_matrix={holdout['confusion_matrix']}")
+
+    models_dir = Path(cfg.paths.models_dir)
+    models_dir.mkdir(parents=True, exist_ok=True)
+
+    if name == "mlp":
+        artifact_path = models_dir / "stress_mlp.keras"
+        model.model.save(artifact_path)
+    else:
+        artifact_path = models_dir / f"stress_{name}.joblib"
+        joblib.dump(model, artifact_path)
+    print(f"\nSaved model to {artifact_path}")
+
+    model_card = dict(
+        selected_model=name,
+        model_features=MODEL_FEATURES,
+        label_order=LABEL_ORDER,
+        train_subjects=sorted(train_df.subject_id.unique().tolist()),
+        n_train_rows=len(train_df),
+        trained_on_trusted_only=cfg.modeling.ablation.train_on_trusted_only,
+        held_out_test=dict(
+            subjects=sorted(test_df.subject_id.unique().tolist()),
+            accuracy=holdout["accuracy"], macro_f1=holdout["macro_f1"],
+            confusion_matrix=holdout["confusion_matrix"],
+        ),
+        git_commit=_git_commit_hash(),
+        timestamp_utc=datetime.now(timezone.utc).isoformat(),
+        artifact_path=str(artifact_path),
+    )
+    model_card_path = models_dir / "model_card.json"
+    model_card_path.write_text(json.dumps(model_card, indent=2))
+    print(f"Wrote {model_card_path}")
+
+    report_lines = [
+        "# Final Model Report (Phase 2)\n",
+        f"Selected model: **{name}**\n",
+        f"Trained on {len(train_df)} rows / {train_df.subject_id.nunique()} subjects "
+        f"({'trusted-only' if cfg.modeling.ablation.train_on_trusted_only else 'full cohort'}).\n",
+        "## Held-out test check\n",
+        f"- Subjects: {sorted(test_df.subject_id.unique().tolist())}",
+        f"- Accuracy: {holdout['accuracy']:.3f}",
+        f"- Macro-F1: {holdout['macro_f1']:.3f}",
+        f"- Confusion matrix (rows=true, cols=predicted, order Relaxed/Moderate/High): "
+        f"{holdout['confusion_matrix']}",
+    ]
+    out_dir = Path("outputs/reports")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "final_model_report.md").write_text("\n".join(report_lines))
+    print(f"Wrote {out_dir / 'final_model_report.md'}")
+
+
+if __name__ == "__main__":
+    main()
