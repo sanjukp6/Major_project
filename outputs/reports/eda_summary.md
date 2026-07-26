@@ -1,14 +1,14 @@
 # EDA Summary
 
-Total labeled windows: 150
-Subjects: 10 (['s1', 's10', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'])
+Total labeled windows: 165
+Subjects: 11 (['s1', 's10', 's11', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'])
 
 ## Class balance
 
 label
-Moderate    60
-Relaxed     50
-High        40
+Moderate    65
+Relaxed     55
+High        45
 
 ## Class balance per subject
 
@@ -16,6 +16,7 @@ label       High  Moderate  Relaxed
 subject_id                         
 s1             5         5        5
 s10            5         5        5
+s11            5         5        5
 s2             5         5        5
 s3             0        10        5
 s4             5         5        5
@@ -29,4 +30,4 @@ s9             5         5        5
 
 Windows with <90% face-detected frames: 0.0%
 Windows with NaN HRV (too few peaks): 0.0%
-Total rows discovered (incl. unlabeled/failed): 150, labeled: 150
+Total rows discovered (incl. unlabeled/failed): 165, labeled: 165
