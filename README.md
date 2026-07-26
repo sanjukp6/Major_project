@@ -74,11 +74,11 @@ video's expected count from `probe_video`.
 
 ## Status
 
-- [x] UBFC-Phys s1-s10 downloaded, extracted, zips deleted after extraction from both
-      `data/raw/` and Downloads (~14GB/subject steady-state)
+- [x] UBFC-Phys s1-s11 downloaded, extracted, zips deleted after extraction from both
+      `data/raw/` and Downloads (~14-18GB/subject steady-state while raw video is kept)
 - [x] Data audit passed (video specs, ground truth, self-report files all confirmed)
 - [x] Extraction pipeline built and validated end-to-end on real data
-- [x] rPPG (CHROM) validated against real BVP ground truth across 10 subjects
+- [x] rPPG (CHROM) validated against real BVP ground truth across 11 subjects
 - [x] Blink/EAR threshold calibrated against real data (0.09, see `data/interim/dev_scratch/ear_trace.png`)
 - [x] Subject-wise train/val/test split working (`split.py`, fixed a crash at exactly 3 subjects)
 - [x] Batch extraction script (`scripts/02_batch_extract.py`) — drop multiple subject zips in
@@ -88,13 +88,19 @@ video's expected count from `probe_video`.
 - [x] Trace completeness guard (`IncompleteTraceError`) + per-video isolated processing
       script (`scripts/05_process_one_video.py`) after a memory-pressure incident silently
       truncated 2 traces (see above) — all 30 traces re-audited and confirmed complete
-- [x] 25/25 unit tests passing
+- [x] Automated memory-aware batch processor (`scripts/07_robust_batch_process.py`) —
+      no more manual memory checks before each subject
+- [x] Raw-video retention policy: delete after clean validation, keep only for
+      flagged/borderline subjects (see PLAN.md) — required a manifest-persistence fix
+      (`datasets/manifest.py`) after this initially caused 8 subjects to silently vanish
+      from `features.csv`; caught immediately via git diff, fixed, verified bit-identical
+- [x] Git tracking `features.csv`/reports/figures on purpose — real version history
+      instead of silent overwrites (initial commit `986dd22`)
+- [x] 30/30 unit tests passing
 - [ ] More subjects — targeting ~15-20 for a real train/val/test split and stable label
-      distribution (label balance per subject is still noisy at n=10, e.g. some subjects get
+      distribution (label balance per subject is still noisy at n=11, e.g. some subjects get
       0 "High" windows purely from where the median split falls)
-- [ ] Full 56-subject batch run (subject-count TBD based on time/storage tradeoffs) — likely
-      needs `scripts/05_process_one_video.py`-style isolation throughout given this machine's
-      limited RAM, not the bulk `03_run_pipeline.py` path
+- [ ] Full 56-subject batch run (subject-count TBD based on time/storage tradeoffs)
 - [ ] Re-evaluate peak-detection parameters once cohort is larger (see `PLAN.md` criteria)
 
 ## Dataset: UBFC-Phys

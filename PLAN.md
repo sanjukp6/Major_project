@@ -169,3 +169,39 @@ traces were re-audited and confirmed complete after this incident. 3 new unit te
 **Going forward:** prefer `scripts/05_process_one_video.py` per subject/task over the bulk
 pipeline script whenever more than a few videos need fresh (uncached) processing in one
 sitting.
+
+## Decision: delete raw video for cleanly-validated subjects to manage disk (2026-07-26)
+
+At 11 subjects using 160GB (~14.5GB/subject) with only 40GB free on a 471GB drive already
+92% full, keeping every subject's raw video forever doesn't fit the remaining target of
+~20 subjects. **Decision: once a subject is processed, validated, and not flagged/borderline,
+delete its raw video and keep only the cached trace** (`data/interim/*.parquet` -- a few
+hundred KB, and it's already everything downstream processing uses; nothing reads the raw
+video again once the trace exists, confirmed by the 2026-07-25 reproducibility check).
+Raw video stays for s8, s9 (flagged) and s11 (borderline, 0.467 bad-window-fraction, close
+to the 0.5 threshold) since those are the subjects actually likely to need reprocessing if
+the peak detector is ever revisited. If a cleanly-validated subject's raw-video-dependent
+step (face-mesh/ROI extraction itself, not downstream math) ever needs redoing, UBFC-Phys
+is a stable public dataset -- re-download, don't treat this as permanent data loss.
+
+**This immediately caused a real bug, caught before it could quietly corrupt anything**:
+`datasets/ubfc_phys.discover()` scans `data/raw/` for video files to build the manifest, so
+deleting 8 subjects' raw video made the very next `03_run_pipeline.py` run silently drop
+them from `features.csv` (165 rows -> 45 rows) and from `04_validate_rppg.py`'s output the
+same way. Caught immediately by comparing row/subject counts against the git-committed
+baseline (exactly why we started tracking these files in git) and restored via
+`git checkout`.
+
+**Fix**: `datasets/manifest.py`'s `build_manifest()` persists the manifest to
+`data/processed/manifest.csv` and merges fresh discovery with preserved historical entries
+for any subject whose raw video is gone but whose cached trace is still complete -- fresh
+discovery always wins when raw video exists. `04_validate_rppg.py` needed a parallel fix
+since ground-truth CSVs also live in the deleted raw folder (so a subject can no longer be
+*re*-validated once deleted, only its last-known validation preserved) -- it now merges
+fresh per-window validation results with preserved rows from the previous
+`rppg_validation_windows.csv` for subjects no longer freshly validatable. The very first
+run of `build_manifest()` had no history to preserve from (raw video for 8 subjects was
+already gone), so `data/processed/manifest.csv` was bootstrapped once from `features_all.csv`
+(fps, self-report scores) + trace parquet frame counts. Verified the fix produces
+bit-identical output to the git baseline (sorted comparison, every column, zero differences)
+before trusting it. 4 new unit tests (`test_manifest.py`).

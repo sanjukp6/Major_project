@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from stresspipe.config import load_config
+from stresspipe.datasets.manifest import build_manifest
 from stresspipe.datasets.ubfc_phys import discover
 from stresspipe.labeling import get_strategy
 from stresspipe.pipeline import run_pipeline
@@ -19,8 +20,10 @@ def main():
     cfg = load_config()
 
     print(f"Discovering manifest from {cfg.paths.raw_dir} ...")
-    manifest = discover(cfg.paths.raw_dir)
-    print(f"Found {len(manifest)} video rows across {manifest.subject_id.nunique()} subject(s)")
+    manifest_path = Path(cfg.paths.processed_dir) / "manifest.csv"
+    manifest = build_manifest(cfg.paths.raw_dir, cfg.paths.interim_dir, str(manifest_path), discover)
+    print(f"Found {len(manifest)} video rows across {manifest.subject_id.nunique()} subject(s) "
+          f"(including any preserved entries for subjects whose raw video was deleted post-validation)")
     if manifest["notes"].str.len().gt(0).any():
         print("Notes on some rows:")
         print(manifest.loc[manifest["notes"].str.len() > 0, ["subject_id", "task", "notes"]])

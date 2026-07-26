@@ -44,7 +44,22 @@ def main():
     results_df = pd.DataFrame(all_results)
     out_dir = Path("outputs/reports")
     out_dir.mkdir(parents=True, exist_ok=True)
-    results_df.to_csv(out_dir / "rppg_validation_windows.csv", index=False)
+
+    # Ground truth CSVs live inside the raw subject folder -- once that's deleted (see
+    # PLAN.md's raw-video-retention policy), a subject can no longer be freshly
+    # re-validated. Preserve their last-known validation windows rather than silently
+    # dropping them, same reasoning as datasets/manifest.py.
+    windows_path = out_dir / "rppg_validation_windows.csv"
+    if windows_path.exists():
+        old_results = pd.read_csv(windows_path)
+        fresh_keys = set(zip(results_df.subject_id, results_df.task)) if len(results_df) else set()
+        preserved = old_results[~old_results.apply(lambda r: (r.subject_id, r.task) in fresh_keys, axis=1)]
+        if len(preserved):
+            print(f"\nPreserving {len(preserved)} validation windows for subjects no longer "
+                  f"freshly validatable (raw video deleted): {sorted(preserved.subject_id.unique())}")
+            results_df = pd.concat([results_df, preserved], ignore_index=True)
+
+    results_df.to_csv(windows_path, index=False)
 
     overall = summarize(results_df)
     print("Overall:", overall)
