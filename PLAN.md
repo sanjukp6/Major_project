@@ -113,7 +113,7 @@ Nothing in "Core pipeline design" below gets built until this phase is complete.
 - **rPPG validation report**: quantifies CHROM's accuracy against the datasets' real contact-sensor ground truth — this is the key piece of evidence for the report/guide that the open-source substitution for Presage SDK is sound.
 - **Final check**: inspect `features.csv` — row count matches expected windows, class balance across Relaxed/Moderate/High is reasonable, and `train/val/test` subject sets are disjoint.
 
-## Known issue: s8 (+ s9) flagged, peak-detector frozen (decided 2026-07-24, updated 2026-07-25)
+## Known issue: s8 (+ s9, + s14) flagged, peak-detector frozen (decided 2026-07-24, updated 2026-07-26)
 
 At 8 subjects, s8's rPPG validation was a severe outlier: 100% of its windows off by
 >10bpm from real BVP ground truth (mean error 22.8bpm), vs. 0-27% for every other subject
@@ -138,13 +138,20 @@ data collection continues.** s8 and s9 are flagged (`trusted=False` in
 remain usable; only rPPG/HRV features are suspect. Raw video is explicitly preserved (never
 delete raw video, only zips, for any subject) for reprocessing once a fix is validated.
 
+At 14 subjects, **s14 also flagged** (66.7% bad windows, mean error 17.7bpm, Pearson r
+-0.61) — worse than the general population but not as severe as s8/s9. Same handling
+applied without exception: detector stays frozen, raw video preserved (not deleted, unlike
+the clean subjects), behavioral/blink features remain usable, only rPPG/HRV features marked
+suspect. No investigation into a per-subject fix at this stage — that's explicitly deferred
+per the criteria below.
+
 **Criteria before changing the peak detector:** once a larger cohort is collected, evaluate
 any proposed change (e.g. added minimum-prominence-relative-to-neighbors check, or a
 secondary-peak rejection rule) by re-running `scripts/04_validate_rppg.py` across **all**
 processed subjects' ground truth. Accept the change only if it improves aggregate MAE/RMSE/r
-without regressing subjects currently marked `trusted=True` — not just fixing s8/s9 in
-isolation. A fix should ideally explain *both* failure signatures (drift vs. uniform
-overestimate), not just one.
+without regressing subjects currently marked `trusted=True` — not just fixing s8/s9/s14 in
+isolation. A fix should ideally explain *all three* failure signatures (drift, uniform
+overestimate, and s14's negative-correlation pattern), not just one.
 
 ## Known issue: memory-pressure caused silent trace truncation (2026-07-24/25)
 
@@ -178,9 +185,10 @@ At 11 subjects using 160GB (~14.5GB/subject) with only 40GB free on a 471GB driv
 delete its raw video and keep only the cached trace** (`data/interim/*.parquet` -- a few
 hundred KB, and it's already everything downstream processing uses; nothing reads the raw
 video again once the trace exists, confirmed by the 2026-07-25 reproducibility check).
-Raw video stays for s8, s9 (flagged) and s11 (borderline, 0.467 bad-window-fraction, close
-to the 0.5 threshold) since those are the subjects actually likely to need reprocessing if
-the peak detector is ever revisited. If a cleanly-validated subject's raw-video-dependent
+Raw video stays for s8, s9, s14 (flagged) and s11 (borderline, 0.467 bad-window-fraction,
+close to the 0.5 threshold) since those are the subjects actually likely to need
+reprocessing if the peak detector is ever revisited. If a cleanly-validated subject's
+raw-video-dependent
 step (face-mesh/ROI extraction itself, not downstream math) ever needs redoing, UBFC-Phys
 is a stable public dataset -- re-download, don't treat this as permanent data loss.
 
