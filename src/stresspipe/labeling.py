@@ -58,8 +58,11 @@ class SelfReportSplitLabeling(LabelingStrategy):
                 out.loc[scored.index, "label"] = np.where(scored_delta <= threshold, MODERATE, HIGH)
             else:  # tertile
                 low, high = scored_delta.quantile([1 / 3, 2 / 3])
+                # ordered=False: two of the three bins share the MODERATE label (bottom two
+                # tertiles -> Moderate, top tertile -> High), and pd.cut rejects duplicate
+                # labels under its default ordered=True.
                 labels = pd.cut(scored_delta, bins=[-np.inf, low, high, np.inf],
-                                 labels=[MODERATE, MODERATE, HIGH])
+                                 labels=[MODERATE, MODERATE, HIGH], ordered=False)
                 out.loc[scored.index, "label"] = labels.astype(str)
             # stress rows with no usable delta stay unlabeled (has_label=False below)
 

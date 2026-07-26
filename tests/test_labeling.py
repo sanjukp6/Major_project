@@ -41,6 +41,27 @@ def test_self_report_split_median():
     assert out["has_label"].all()
 
 
+def test_self_report_split_tertile_does_not_crash_on_duplicate_bin_labels():
+    # Regression test: tertile's [MODERATE, MODERATE, HIGH] bin labels made pd.cut raise
+    # ("labels must be unique if ordered=True") on every real run -- this path had zero
+    # test coverage until it broke a live rerun. 9 subjects x T2/T3 gives enough spread
+    # for distinct tertile cutpoints.
+    rows = []
+    for i, delta in enumerate([-2, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3]):
+        pre = 2.0
+        rows.append({"subject_id": f"s{i}", "task": "T1", "self_report_pre": pre, "self_report_post": pre})
+        rows.append({"subject_id": f"s{i}", "task": "T2", "self_report_pre": pre, "self_report_post": pre + delta})
+    manifest = _manifest(rows)
+
+    out = SelfReportSplitLabeling(split_method="tertile").assign(manifest)
+
+    assert out["has_label"].all()
+    t2 = out.loc[out.task == "T2"]
+    assert set(t2["label"]) <= {MODERATE, HIGH}
+    assert (t2["label"] == HIGH).sum() > 0  # top tertile should produce at least one High
+    assert (t2["label"] == MODERATE).sum() > 0
+
+
 def test_self_report_split_falls_back_when_no_scores():
     manifest = _manifest([
         {"subject_id": "s1", "task": "T1", "self_report_pre": None, "self_report_post": None},
