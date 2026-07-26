@@ -1,6 +1,6 @@
 # rPPG Validation Report (CHROM vs real BVP ground truth)
 
-Overall: {'n_windows': 240, 'mae_bpm': 8.764314763604887, 'rmse_bpm': 14.059857892871841, 'pearson_r': 0.5535805297447012}
+Overall: {'n_windows': 255, 'mae_bpm': 8.42079523922041, 'rmse_bpm': 13.693325691757872, 'pearson_r': 0.5541210072900152}
 
 ## Per subject
 - s1: {'n_windows': 15, 'mae_bpm': 6.844335808529837, 'rmse_bpm': 10.210319302541595, 'pearson_r': -0.27814897308753905}
@@ -11,6 +11,7 @@ Overall: {'n_windows': 240, 'mae_bpm': 8.764314763604887, 'rmse_bpm': 14.0598578
 - s14: {'n_windows': 15, 'mae_bpm': 17.695607415676132, 'rmse_bpm': 21.67073159879782, 'pearson_r': -0.6068467861646002}
 - s15: {'n_windows': 15, 'mae_bpm': 3.1913605377616223, 'rmse_bpm': 5.396872073946691, 'pearson_r': 0.25663711003423156}
 - s16: {'n_windows': 15, 'mae_bpm': 1.934097038931921, 'rmse_bpm': 2.9169122878958875, 'pearson_r': 0.48018366832481646}
+- s17: {'n_windows': 15, 'mae_bpm': 2.9244828490688026, 'rmse_bpm': 4.974756378501902, 'pearson_r': 0.8003461214161257}
 - s2: {'n_windows': 15, 'mae_bpm': 4.105845916094022, 'rmse_bpm': 5.909282317057568, 'pearson_r': 0.7918400877338004}
 - s3: {'n_windows': 15, 'mae_bpm': 1.4294463235249537, 'rmse_bpm': 1.8692824008816515, 'pearson_r': 0.97471483780753}
 - s4: {'n_windows': 15, 'mae_bpm': 4.205912916051833, 'rmse_bpm': 6.520297715705342, 'pearson_r': -0.35605312981532333}
@@ -21,9 +22,9 @@ Overall: {'n_windows': 240, 'mae_bpm': 8.764314763604887, 'rmse_bpm': 14.0598578
 - s9: {'n_windows': 15, 'mae_bpm': 30.65297941815551, 'rmse_bpm': 33.32710676761919, 'pearson_r': -0.05617830359321092}
 
 ## Per task
-- T1: {'n_windows': 80, 'mae_bpm': 4.774215517694276, 'rmse_bpm': 9.541868444375568, 'pearson_r': 0.7303437850240144}
-- T2: {'n_windows': 80, 'mae_bpm': 12.400828204929311, 'rmse_bpm': 17.06729853759472, 'pearson_r': 0.43419666354988395}
-- T3: {'n_windows': 80, 'mae_bpm': 9.117900568191072, 'rmse_bpm': 14.515470337612173, 'pearson_r': 0.5731002889751553}
+- T1: {'n_windows': 85, 'mae_bpm': 4.500672024862088, 'rmse_bpm': 9.25705308967462, 'pearson_r': 0.7271752638897432}
+- T2: {'n_windows': 85, 'mae_bpm': 11.805698739806155, 'rmse_bpm': 16.572458782087292, 'pearson_r': 0.44100673785999606}
+- T3: {'n_windows': 85, 'mae_bpm': 8.95601495299299, 'rmse_bpm': 14.219074636298664, 'pearson_r': 0.5701725471741628}
 
 ## Subject trust flags (ground-truth-based)
 
@@ -34,13 +35,14 @@ subject_id  n_windows  bad_window_fraction  mean_abs_err_bpm  trusted
        s14         15             0.666667         17.695607    False
        s11         15             0.466667         12.687618     True
        s13         15             0.333333          8.421499     True
-        s5         15             0.266667          6.795017     True
         s6         15             0.266667          8.802562     True
+        s5         15             0.266667          6.795017     True
         s1         15             0.200000          6.844336     True
        s12         15             0.200000          4.584604     True
         s2         15             0.133333          4.105846     True
-       s15         15             0.066667          3.191361     True
         s4         15             0.066667          4.205913     True
+       s15         15             0.066667          3.191361     True
+       s17         15             0.066667          2.924483     True
         s7         15             0.066667          3.721260     True
        s10         15             0.000000          2.400943     True
        s16         15             0.000000          1.934097     True
