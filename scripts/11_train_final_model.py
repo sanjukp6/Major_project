@@ -16,8 +16,8 @@ import joblib
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_split, load_trust_flags, filter_trusted
 from stresspipe.modeling.evaluate import evaluate_fitted_model
-from stresspipe.modeling.features import LABEL_ORDER, MODEL_FEATURES, get_feature_label_arrays
-from stresspipe.modeling.train import train_candidate
+from stresspipe.modeling.features import LABEL_ORDER, get_feature_label_arrays, resolve_feature_cols
+from stresspipe.modeling.train import CANDIDATE_BUILDERS, train_candidate
 
 
 def _git_commit_hash() -> str:
@@ -34,6 +34,11 @@ def main():
         print("cfg.modeling.selected_model is not set. Read outputs/reports/"
               "model_comparison_report.md, then set it by hand in config/config.yaml.")
         sys.exit(1)
+    if name not in CANDIDATE_BUILDERS:
+        print(f"cfg.modeling.selected_model='{name}' is not a recognized candidate -- "
+              f"must be one of {sorted(CANDIDATE_BUILDERS)}. Check config/config.yaml "
+              f"for a typo.")
+        sys.exit(1)
 
     train_df = load_split(cfg, "train")
     val_df = load_split(cfg, "val")
@@ -49,15 +54,16 @@ def main():
     print(f"Training '{name}' on {len(train_df)} rows / {train_df.subject_id.nunique()} "
           f"subjects ({sorted(train_df.subject_id.unique())})")
 
-    X_train, y_train, _ = get_feature_label_arrays(train_df)
+    feature_cols = resolve_feature_cols(cfg)
+    X_train, y_train, _ = get_feature_label_arrays(train_df, feature_cols)
     if name == "mlp":
-        X_val, y_val, _ = get_feature_label_arrays(val_df)
+        X_val, y_val, _ = get_feature_label_arrays(val_df, feature_cols)
         model, fit_seconds = train_candidate(name, X_train, y_train, cfg, X_val=X_val, y_val=y_val)
     else:
         model, fit_seconds = train_candidate(name, X_train, y_train, cfg)
     print(f"Trained in {fit_seconds:.2f}s")
 
-    X_test, y_test, _ = get_feature_label_arrays(test_df)
+    X_test, y_test, _ = get_feature_label_arrays(test_df, feature_cols)
     holdout = evaluate_fitted_model(model, X_test, y_test)
     print(f"\nHeld-out test check ({len(test_df)} rows / {test_df.subject_id.nunique()} subjects):")
     print(f"  accuracy={holdout['accuracy']:.3f}  macro_f1={holdout['macro_f1']:.3f}")
@@ -76,7 +82,7 @@ def main():
 
     model_card = dict(
         selected_model=name,
-        model_features=MODEL_FEATURES,
+        model_features=feature_cols,
         label_order=LABEL_ORDER,
         train_subjects=sorted(train_df.subject_id.unique().tolist()),
         n_train_rows=len(train_df),

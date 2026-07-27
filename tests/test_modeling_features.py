@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
@@ -6,6 +8,7 @@ from stresspipe.modeling.features import (
     LEAKAGE_COLUMNS,
     MODEL_FEATURES,
     get_feature_label_arrays,
+    resolve_feature_cols,
     select_features,
 )
 
@@ -71,3 +74,16 @@ def test_get_feature_label_arrays_shapes_and_encoding():
     assert list(y) == [LABEL_ORDER.index("Relaxed"), LABEL_ORDER.index("Moderate"),
                         LABEL_ORDER.index("High")]
     assert list(groups) == ["s1", "s1", "s2"]
+
+
+def test_resolve_feature_cols_defaults_to_model_features_when_null():
+    # Regression test: config.yaml documents modeling.features as "null = use
+    # MODEL_FEATURES default", but nothing ever read it -- setting it silently did nothing.
+    cfg = SimpleNamespace(modeling=SimpleNamespace(features=None))
+    assert resolve_feature_cols(cfg) == MODEL_FEATURES
+
+
+def test_resolve_feature_cols_honors_explicit_override():
+    custom = ["mean_hr_bpm", "ear_mean"]
+    cfg = SimpleNamespace(modeling=SimpleNamespace(features=custom))
+    assert resolve_feature_cols(cfg) == custom

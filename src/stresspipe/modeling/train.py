@@ -125,6 +125,11 @@ CANDIDATE_BUILDERS = {
 def train_candidate(name: str, X_train: np.ndarray, y_train: np.ndarray, cfg: Config,
                      X_val: np.ndarray | None = None, y_val: np.ndarray | None = None):
     """Builds and fits one candidate by name, returning (fitted_model, fit_seconds)."""
+    if name not in CANDIDATE_BUILDERS:
+        raise ValueError(
+            f"Unknown model candidate '{name}' -- must be one of {sorted(CANDIDATE_BUILDERS)}. "
+            f"Check config.yaml's modeling.candidates/selected_model for a typo."
+        )
     model = CANDIDATE_BUILDERS[name](cfg)
     start = time.perf_counter()
     if name == "mlp":

@@ -1,6 +1,8 @@
 import pandas as pd
 
-from stresspipe.labeling import TaskBasedLabeling, SelfReportSplitLabeling, RELAXED, MODERATE, HIGH
+from stresspipe.labeling import (
+    TaskBasedLabeling, SelfReportSplitLabeling, get_strategy, RELAXED, MODERATE, HIGH,
+)
 
 
 def _manifest(rows):
@@ -16,6 +18,29 @@ def test_task_based_labeling():
     out = TaskBasedLabeling().assign(manifest)
     assert list(out["label"]) == [RELAXED, MODERATE, HIGH]
     assert out["has_label"].all()
+
+
+def test_get_strategy_task_based_does_not_crash_on_real_call_shape():
+    # Regression test: 03_run_pipeline.py always calls
+    # get_strategy(cfg.labeling.strategy, split_method=cfg.labeling.split_method) --
+    # get_strategy used to forward **kwargs unconditionally, so selecting "task_based"
+    # (a real, documented config.yaml option) crashed with TypeError since
+    # TaskBasedLabeling takes no constructor arguments. The existing task_based test above
+    # bypassed this by instantiating TaskBasedLabeling() directly.
+    strategy = get_strategy("task_based", split_method="median")
+    manifest = _manifest([
+        {"subject_id": "s1", "task": "T1"},
+        {"subject_id": "s1", "task": "T2"},
+        {"subject_id": "s1", "task": "T3"},
+    ])
+    out = strategy.assign(manifest)
+    assert list(out["label"]) == [RELAXED, MODERATE, HIGH]
+
+
+def test_get_strategy_self_report_split_forwards_kwargs():
+    strategy = get_strategy("self_report_split", split_method="tertile")
+    assert isinstance(strategy, SelfReportSplitLabeling)
+    assert strategy.split_method == "tertile"
 
 
 def test_self_report_split_median():
@@ -59,6 +84,27 @@ def test_self_report_split_tertile_does_not_crash_on_duplicate_bin_labels():
     t2 = out.loc[out.task == "T2"]
     assert set(t2["label"]) <= {MODERATE, HIGH}
     assert (t2["label"] == HIGH).sum() > 0  # top tertile should produce at least one High
+
+
+def test_self_report_split_tertile_does_not_crash_on_tied_quantiles():
+    # Regression test: the ordered=False fix above only handles duplicate bin *labels*.
+    # If the 1/3 and 2/3 quantiles themselves tie (a majority of deltas sharing one value,
+    # plausible with small-integer/Likert-style self-report deltas), pd.cut still raises
+    # ("Bin edges must be unique") on duplicate bin *edges* -- a second, distinct crash on
+    # the same code path, found by an automated audit after the first fix shipped.
+    rows = []
+    for i, delta in enumerate([0, 1, 1, 1, 1, 1, 1, 2, 3]):  # 1.0 is both the 1/3 and 2/3 quantile
+        pre = 2.0
+        rows.append({"subject_id": f"s{i}", "task": "T1", "self_report_pre": pre, "self_report_post": pre})
+        rows.append({"subject_id": f"s{i}", "task": "T2", "self_report_pre": pre, "self_report_post": pre + delta})
+    manifest = _manifest(rows)
+
+    out = SelfReportSplitLabeling(split_method="tertile").assign(manifest)
+
+    assert out["has_label"].all()
+    t2 = out.loc[out.task == "T2"]
+    assert set(t2["label"]) <= {MODERATE, HIGH}
+    assert (t2["label"] == HIGH).sum() > 0  # the two deltas above the tie should be High
     assert (t2["label"] == MODERATE).sum() > 0
 
 

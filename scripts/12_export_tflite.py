@@ -29,7 +29,28 @@ def main():
     if not model_card_path.exists():
         print(f"{model_card_path} not found -- run 11_train_final_model.py first.")
         sys.exit(1)
-    model_card = json.loads(model_card_path.read_text())
+
+    try:
+        model_card = json.loads(model_card_path.read_text())
+    except json.JSONDecodeError as e:
+        print(f"{model_card_path} is not valid JSON ({e}) -- rerun 11_train_final_model.py "
+              f"to regenerate it.")
+        sys.exit(1)
+
+    required_keys = {"selected_model", "artifact_path", "model_features", "label_order"}
+    missing_keys = required_keys - model_card.keys()
+    if missing_keys:
+        print(f"{model_card_path} is missing expected key(s) {sorted(missing_keys)} -- "
+              f"looks stale or malformed. Rerun 11_train_final_model.py to regenerate it.")
+        sys.exit(1)
+
+    if model_card["selected_model"] != cfg.modeling.selected_model:
+        print(f"model_card.json records selected_model='{model_card['selected_model']}', but "
+              f"config.yaml's modeling.selected_model is currently '{cfg.modeling.selected_model}' "
+              f"-- model_card.json is stale (left over from a run with a different config/model). "
+              f"Rerun 11_train_final_model.py so the saved artifact matches the live config "
+              f"before exporting.")
+        sys.exit(1)
 
     if model_card["selected_model"] != "mlp":
         print(f"model_card.json records selected_model='{model_card['selected_model']}', not 'mlp'.\n"

@@ -290,23 +290,38 @@ and `outputs/reports/final_model_report.md`/`tflite_export_report.md` corrected 
 with the real numbers and a note -- the existing `stress_mlp.keras`/`stress_classifier.tflite`
 files are left on disk but flagged as provisional, not a finalized deployment artifact.
 
-**Same audit found several other findings**, lower severity or not yet acted on:
-- `labeling.py`'s `task_based` strategy crashes immediately via the real `get_strategy()`
-  call path (untested call shape) -- confirmed, not yet fixed.
-- Tertile splitting can still crash on tied quantiles even after the `ordered=False` fix
-  above (bin *edges* colliding, not just labels) -- lower priority since median won anyway.
+**Same audit found several other findings.** Fixed on 2026-07-27 (while waiting on the
+s21-s40 downloads, all low-risk/code-only, no re-validation of already-reported numbers
+needed):
+- `labeling.py`'s `task_based` strategy crashed immediately via the real `get_strategy()`
+  call path (`**kwargs` forwarded unconditionally to a no-arg constructor) -- fixed with
+  explicit per-strategy construction; regression test uses the exact real call shape.
+- Tertile splitting could still crash on tied quantiles even after the `ordered=False` fix
+  above (bin *edges* colliding, not just labels) -- fixed with `np.nextafter` to nudge the
+  duplicate edge; regression test with 7/9 deltas tied at the tertile boundary.
+- `config.modeling.candidates`/`selected_model` weren't validated against real candidate
+  names (a typo crashed with a raw `KeyError` deep in `train_candidate`) -- both
+  `train.py` and `11_train_final_model.py` now raise/exit with a clear message listing
+  valid names.
+- `scripts/12_export_tflite.py`'s refusal gate only checked `model_card.json`'s own
+  recorded `selected_model`, never cross-checked the live config, and used unguarded dict
+  access -- now cross-checks against `cfg.modeling.selected_model`, validates required
+  keys are present, and handles malformed JSON, all with friendly exit messages instead of
+  raw exceptions.
+- `config.modeling.features` was documented ("null = use MODEL_FEATURES default... override
+  here to rerun an ablation without a code change") but never actually read anywhere --
+  silently did nothing. Added `features.resolve_feature_cols(cfg)`, now the single place
+  that resolves it, wired into `10_evaluate_candidates.py` and `11_train_final_model.py`
+  (the plumbing to accept a custom `feature_cols` already existed in every `evaluate.py`
+  function -- only the top-level scripts never read the config value).
+
+**Not yet acted on**:
 - `StratifiedGroupKFold` can silently drop a class from a fold's training set when that
   class is concentrated in few subjects (already true today: several subjects have zero
   High or zero Moderate windows) -- worth watching as the cohort grows to 40.
 - The MLP's internal early-stopping validation carve-out (used during CV, when no external
   val set is available) isn't really randomized across folds -- same relative row
   positions chosen every time due to identical fold sizes and a freshly-reseeded RNG.
-- `config.modeling.candidates`/`selected_model` aren't validated against real candidate
-  names (a typo crashes with a raw `KeyError`); `config.modeling.features` is documented
-  but never actually read anywhere in the code -- silently does nothing.
-- `scripts/12_export_tflite.py`'s refusal gate only checks `model_card.json`'s own
-  recorded `selected_model`, never cross-checks the live config -- a stale model_card.json
-  could pass unnoticed.
 - **Most significant of the "not yet acted on" group**: `pipeline.py` drops NaN
   (face-not-detected) frames before CHROM processing, but the remaining array is still
   treated as uniformly sampled at the original fps -- silently wrong for any window with

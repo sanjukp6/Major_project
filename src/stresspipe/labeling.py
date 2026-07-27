@@ -58,6 +58,14 @@ class SelfReportSplitLabeling(LabelingStrategy):
                 out.loc[scored.index, "label"] = np.where(scored_delta <= threshold, MODERATE, HIGH)
             else:  # tertile
                 low, high = scored_delta.quantile([1 / 3, 2 / 3])
+                if low == high:
+                    # Tied quantiles -- plausible whenever a single delta value accounts for
+                    # a third or more of the scored rows (common with small-integer/Likert
+                    # deltas). pd.cut rejects duplicate bin *edges* outright; nudge to the
+                    # next representable float so the top tertile still gets its own bin
+                    # instead of crashing. Values exactly at the tie stay Moderate (matches
+                    # the median split's <= convention above), values above become High.
+                    high = np.nextafter(high, np.inf)
                 # ordered=False: two of the three bins share the MODERATE label (bottom two
                 # tertiles -> Moderate, top tertile -> High), and pd.cut rejects duplicate
                 # labels under its default ordered=True.
@@ -71,7 +79,13 @@ class SelfReportSplitLabeling(LabelingStrategy):
 
 
 def get_strategy(name: str, **kwargs) -> LabelingStrategy:
-    strategies = {"task_based": TaskBasedLabeling, "self_report_split": SelfReportSplitLabeling}
-    if name not in strategies:
-        raise ValueError(f"Unknown labeling strategy: {name}")
-    return strategies[name](**kwargs)
+    # Explicit per-strategy construction, not blind **kwargs forwarding -- TaskBasedLabeling
+    # takes no constructor arguments, so forwarding e.g. split_method= to it unconditionally
+    # crashed with a TypeError the moment anyone actually set labeling.strategy: task_based
+    # in config.yaml (a real, documented option -- this had zero test coverage since the
+    # only test instantiated TaskBasedLabeling() directly, bypassing this function).
+    if name == "task_based":
+        return TaskBasedLabeling()
+    if name == "self_report_split":
+        return SelfReportSplitLabeling(**kwargs)
+    raise ValueError(f"Unknown labeling strategy: {name}")

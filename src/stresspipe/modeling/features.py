@@ -35,6 +35,14 @@ MODEL_FEATURES = [
 LABEL_ORDER = ["Relaxed", "Moderate", "High"]  # index 0/1/2 of the model's output layer
 
 
+def resolve_feature_cols(cfg) -> list[str]:
+    """config.yaml documents modeling.features as an override for rerunning an ablation
+    without a code change ("null = use MODEL_FEATURES default"), but nothing actually read
+    it -- setting it silently did nothing. This is the one place that resolves it, used by
+    every Phase 2 script so the override reaches training/evaluation/export consistently."""
+    return cfg.modeling.features or MODEL_FEATURES
+
+
 def select_features(df: pd.DataFrame, feature_cols: list[str] = MODEL_FEATURES) -> pd.DataFrame:
     missing = [c for c in feature_cols if c not in df.columns]
     if missing:

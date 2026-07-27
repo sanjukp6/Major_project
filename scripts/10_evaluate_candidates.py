@@ -18,6 +18,7 @@ import pandas as pd
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_labeled_features, load_trust_flags
 from stresspipe.modeling.evaluate import compare_candidates, summary_table
+from stresspipe.modeling.features import resolve_feature_cols
 
 DISPLAY_NAMES = {
     "logistic_regression": "Logistic Regression",
@@ -63,7 +64,7 @@ def main():
           f"{cfg.modeling.candidates} + dummy baseline, on both full-cohort and "
           f"trusted-only cohorts...")
 
-    results = compare_candidates(features, trust_flags, cfg)
+    results = compare_candidates(features, trust_flags, cfg, feature_cols=resolve_feature_cols(cfg))
 
     out_dir = Path("outputs/reports")
     out_dir.mkdir(parents=True, exist_ok=True)
