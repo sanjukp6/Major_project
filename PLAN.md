@@ -113,7 +113,7 @@ Nothing in "Core pipeline design" below gets built until this phase is complete.
 - **rPPG validation report**: quantifies CHROM's accuracy against the datasets' real contact-sensor ground truth — this is the key piece of evidence for the report/guide that the open-source substitution for Presage SDK is sound.
 - **Final check**: inspect `features.csv` — row count matches expected windows, class balance across Relaxed/Moderate/High is reasonable, and `train/val/test` subject sets are disjoint.
 
-## Known issue: s8 (+ s9, + s14, + s22, + s28) flagged, peak-detector frozen (decided 2026-07-24, updated 2026-07-27)
+## Known issue: s8 (+ s9, + s14, + s22, + s28, + s30) flagged, peak-detector frozen (decided 2026-07-24, updated 2026-07-28)
 
 At 8 subjects, s8's rPPG validation was a severe outlier: 100% of its windows off by
 >10bpm from real BVP ground truth (mean error 22.8bpm), vs. 0-27% for every other subject
@@ -152,6 +152,13 @@ behavioral/blink features unaffected.
 
 At 28 subjects, **s28 also flagged** (60.0% bad windows, mean error 14.0bpm — just over
 the 50% trust threshold, milder than s14/s22 but still failing). Same handling applied.
+
+At 30 subjects, **s30 also flagged** (53.3% bad windows, mean error 8.8bpm) — a different
+signature from the others: only just over the 50% bad-window threshold, and its mean error
+is actually lower than several *trusted* borderline subjects (e.g. s11 at 12.7bpm). This is
+a fraction-of-bad-windows failure, not a magnitude failure — consistent with a genuinely
+close call rather than a severe outlier. Same handling applied regardless (frozen detector,
+no special-casing based on failure severity).
 
 **Criteria before changing the peak detector:** once a larger cohort is collected, evaluate
 any proposed change (e.g. added minimum-prominence-relative-to-neighbors check, or a
@@ -193,7 +200,7 @@ At 11 subjects using 160GB (~14.5GB/subject) with only 40GB free on a 471GB driv
 delete its raw video and keep only the cached trace** (`data/interim/*.parquet` -- a few
 hundred KB, and it's already everything downstream processing uses; nothing reads the raw
 video again once the trace exists, confirmed by the 2026-07-25 reproducibility check).
-Raw video stays for s8, s9, s14, s22, s28 (flagged) and s11 (borderline, 0.467 bad-window-fraction,
+Raw video stays for s8, s9, s14, s22, s28, s30 (flagged) and s11 (borderline, 0.467 bad-window-fraction,
 close to the 0.5 threshold) since those are the subjects actually likely to need
 reprocessing if the peak detector is ever revisited. If a cleanly-validated subject's
 raw-video-dependent
