@@ -1,6 +1,6 @@
 # rPPG Validation Report (CHROM vs real BVP ground truth)
 
-Overall: {'n_windows': 390, 'mae_bpm': 8.239038156980474, 'rmse_bpm': 13.639878149835576, 'pearson_r': 0.48807099138803195}
+Overall: {'n_windows': 405, 'mae_bpm': 8.245384506851805, 'rmse_bpm': 13.581897492510393, 'pearson_r': 0.4946579632293154}
 
 ## Per subject
 - s1: {'n_windows': 15, 'mae_bpm': 6.844335808529837, 'rmse_bpm': 10.210319302541595, 'pearson_r': -0.27814897308753905}
@@ -21,7 +21,8 @@ Overall: {'n_windows': 390, 'mae_bpm': 8.239038156980474, 'rmse_bpm': 13.6398781
 - s23: {'n_windows': 15, 'mae_bpm': 3.547662070678058, 'rmse_bpm': 4.953946689908429, 'pearson_r': 0.7410876849644373}
 - s24: {'n_windows': 15, 'mae_bpm': 4.072467084420003, 'rmse_bpm': 4.97644351687002, 'pearson_r': 0.5356588163047994}
 - s25: {'n_windows': 15, 'mae_bpm': 3.806212571839741, 'rmse_bpm': 5.808222197404537, 'pearson_r': 0.7206918175289636}
-- s26: {'n_windows': 15, 'mae_bpm': 11.025922563388566, 'rmse_bpm': 14.104958021772882, 'pearson_r': 0.008674600313062733}
+- s26: {'n_windows': 15, 'mae_bpm': 11.02592256338857, 'rmse_bpm': 14.104958021772887, 'pearson_r': 0.008674600313061762}
+- s27: {'n_windows': 15, 'mae_bpm': 8.410389603506438, 'rmse_bpm': 11.976276212546678, 'pearson_r': 0.7323634139243838}
 - s3: {'n_windows': 15, 'mae_bpm': 1.4294463235249537, 'rmse_bpm': 1.8692824008816515, 'pearson_r': 0.97471483780753}
 - s4: {'n_windows': 15, 'mae_bpm': 4.205912916051833, 'rmse_bpm': 6.520297715705342, 'pearson_r': -0.35605312981532333}
 - s5: {'n_windows': 15, 'mae_bpm': 6.795016633640713, 'rmse_bpm': 8.843278484558013, 'pearson_r': 0.8705070759830362}
@@ -31,24 +32,25 @@ Overall: {'n_windows': 390, 'mae_bpm': 8.239038156980474, 'rmse_bpm': 13.6398781
 - s9: {'n_windows': 15, 'mae_bpm': 30.65297941815551, 'rmse_bpm': 33.32710676761919, 'pearson_r': -0.05617830359321092}
 
 ## Per task
-- T1: {'n_windows': 130, 'mae_bpm': 4.062861027040727, 'rmse_bpm': 8.569109678868427, 'pearson_r': 0.7259176781573086}
-- T2: {'n_windows': 130, 'mae_bpm': 11.376130078326849, 'rmse_bpm': 16.366075704286278, 'pearson_r': 0.3770591538798976}
-- T3: {'n_windows': 130, 'mae_bpm': 9.278123365573846, 'rmse_bpm': 14.726192759168265, 'pearson_r': 0.44733907086370805}
+- T1: {'n_windows': 135, 'mae_bpm': 3.949926586780204, 'rmse_bpm': 8.412703292650171, 'pearson_r': 0.7501197974594686}
+- T2: {'n_windows': 135, 'mae_bpm': 11.450222472101302, 'rmse_bpm': 16.29964988113412, 'pearson_r': 0.37663537362193267}
+- T3: {'n_windows': 135, 'mae_bpm': 9.336004461673912, 'rmse_bpm': 14.729278853815545, 'pearson_r': 0.4393930258138559}
 
 ## Subject trust flags (ground-truth-based)
 
 ```
 subject_id  n_windows  bad_window_fraction  mean_abs_err_bpm  trusted
-        s8         15             1.000000         22.755947    False
         s9         15             1.000000         30.652979    False
+        s8         15             1.000000         22.755947    False
        s14         15             0.666667         17.695607    False
        s22         15             0.666667         25.112182    False
        s11         15             0.466667         12.687618     True
        s26         15             0.400000         11.025923     True
-       s13         15             0.333333          8.421499     True
+       s27         15             0.400000          8.410390     True
        s21         15             0.333333          9.915223     True
-        s5         15             0.266667          6.795017     True
+       s13         15             0.333333          8.421499     True
        s19         15             0.266667          8.088137     True
+        s5         15             0.266667          6.795017     True
         s6         15             0.266667          8.802562     True
        s25         15             0.200000          3.806213     True
         s1         15             0.200000          6.844336     True
@@ -57,14 +59,14 @@ subject_id  n_windows  bad_window_fraction  mean_abs_err_bpm  trusted
        s15         15             0.066667          3.191361     True
        s20         15             0.066667          4.460096     True
        s17         15             0.066667          2.924483     True
-       s24         15             0.066667          4.072467     True
+       s23         15             0.066667          3.547662     True
         s4         15             0.066667          4.205913     True
         s7         15             0.066667          3.721260     True
-       s23         15             0.066667          3.547662     True
+       s24         15             0.066667          4.072467     True
        s18         15             0.000000          1.033570     True
        s16         15             0.000000          1.934097     True
        s10         15             0.000000          2.400943     True
         s3         15             0.000000          1.429446     True
 ```
 
-**Flagged, not trusted for Phase 2 rPPG/HRV features:** ['s8', 's9', 's14', 's22']
+**Flagged, not trusted for Phase 2 rPPG/HRV features:** ['s9', 's8', 's14', 's22']
