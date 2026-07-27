@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
-from stresspipe.modeling.evaluate import compute_metrics, run_group_cv
+from stresspipe.modeling.evaluate import compute_metrics, evaluate_fitted_model, run_group_cv
 from stresspipe.modeling.features import LABEL_ORDER, MODEL_FEATURES
 
 
@@ -85,3 +85,28 @@ def test_compute_metrics_matches_hand_computed_confusion_matrix():
     assert metrics["confusion_matrix"] == expected_cm
     assert metrics["accuracy"] == 4 / 6
     assert set(metrics["classification_report"].keys()) >= set(LABEL_ORDER)
+
+
+def test_evaluate_fitted_model_does_not_retrain():
+    # Regression test: 11_train_final_model.py used to call final_holdout_check(), which
+    # always fits a FRESH model internally -- for the MLP, that took a different code path
+    # (no external validation set passed through) than the model actually being saved, so
+    # the reported "held-out accuracy" measured the wrong model entirely (0.644 reported
+    # vs. 0.289 actual for the real saved model). evaluate_fitted_model() must score
+    # whatever model object it's given, as-is, with zero fitting.
+    class FakeModel:
+        def fit(self, *args, **kwargs):
+            raise AssertionError(
+                "evaluate_fitted_model must not call fit() -- it should score the "
+                "already-fitted model exactly as given, never retrain one"
+            )
+
+        def predict(self, X):
+            return np.zeros(len(X), dtype=int)  # always predicts class 0 (Relaxed)
+
+    X_test = np.zeros((4, len(MODEL_FEATURES)))
+    y_test = np.array([0, 0, 1, 2])  # 2 of 4 rows are truly class 0
+
+    metrics = evaluate_fitted_model(FakeModel(), X_test, y_test)
+
+    assert metrics["accuracy"] == 0.5

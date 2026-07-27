@@ -96,9 +96,19 @@ def run_group_cv(df: pd.DataFrame, candidate_name: str, cfg: Config,
 
 def final_holdout_check(candidate_name: str, train_df: pd.DataFrame, test_df: pd.DataFrame,
                          cfg: Config, feature_cols: list[str] = MODEL_FEATURES) -> dict:
-    """Secondary: fit once on splits/train.csv, evaluate once on the untouched
+    """Secondary: fits a FRESH model on splits/train.csv, evaluates once on the untouched
     splits/test.csv. A single, low-powered (3 subjects) confirmatory data point -- its job
-    is catching gross overfitting/leakage, not being the headline number."""
+    is catching gross overfitting/leakage, not being the headline number.
+
+    IMPORTANT: this always trains a new model from scratch. Do NOT use this to check the
+    real performance of a model you've already trained and are about to save/deploy --
+    for the MLP specifically, a fresh fit here takes the internal-random-split
+    early-stopping fallback in train.KerasMLPClassifier.fit() (no external val set is
+    passed through), which can converge to a meaningfully different model than one trained
+    with a real validation set. This bug produced a wrong, overly rosy "final model"
+    accuracy in the repo's history (0.644 reported vs. 0.289 actual for the saved model) --
+    see PLAN.md's "Phase 2" section. Use evaluate_fitted_model() below instead whenever an
+    already-fitted model object is available."""
     X_train, y_train, _ = get_feature_label_arrays(train_df, feature_cols)
     X_test, y_test, _ = get_feature_label_arrays(test_df, feature_cols)
 
@@ -110,6 +120,15 @@ def final_holdout_check(candidate_name: str, train_df: pd.DataFrame, test_df: pd
         exportable=EXPORTABLE.get(candidate_name, False),
     )
     return metrics
+
+
+def evaluate_fitted_model(model, X_test: np.ndarray, y_test: np.ndarray) -> dict:
+    """Scores an ALREADY-FITTED model against test data -- no retraining, no early-stopping
+    validation splitting, nothing but model.predict(). Use this (not final_holdout_check,
+    which always fits its own fresh model) to check the real performance of a specific
+    model object before saving/exporting it -- see the warning on final_holdout_check."""
+    y_pred = model.predict(X_test)
+    return compute_metrics(y_test, y_pred)
 
 
 def compare_candidates(df: pd.DataFrame, trust_flags: pd.DataFrame, cfg: Config,

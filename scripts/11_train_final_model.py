@@ -15,7 +15,7 @@ import joblib
 
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_split, load_trust_flags, filter_trusted
-from stresspipe.modeling.evaluate import final_holdout_check
+from stresspipe.modeling.evaluate import evaluate_fitted_model
 from stresspipe.modeling.features import LABEL_ORDER, MODEL_FEATURES, get_feature_label_arrays
 from stresspipe.modeling.train import train_candidate
 
@@ -57,7 +57,8 @@ def main():
         model, fit_seconds = train_candidate(name, X_train, y_train, cfg)
     print(f"Trained in {fit_seconds:.2f}s")
 
-    holdout = final_holdout_check(name, train_df, test_df, cfg)
+    X_test, y_test, _ = get_feature_label_arrays(test_df)
+    holdout = evaluate_fitted_model(model, X_test, y_test)
     print(f"\nHeld-out test check ({len(test_df)} rows / {test_df.subject_id.nunique()} subjects):")
     print(f"  accuracy={holdout['accuracy']:.3f}  macro_f1={holdout['macro_f1']:.3f}")
     print(f"  confusion_matrix={holdout['confusion_matrix']}")

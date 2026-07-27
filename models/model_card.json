@@ -42,27 +42,28 @@
       "s19",
       "s5"
     ],
-    "accuracy": 0.6444444444444445,
-    "macro_f1": 0.6330084470435348,
+    "accuracy": 0.28888888888888886,
+    "macro_f1": 0.2935711631363805,
     "confusion_matrix": [
       [
-        11,
-        0,
-        4
+        6,
+        2,
+        7
       ],
       [
-        1,
-        13,
-        6
+        2,
+        7,
+        11
       ],
       [
         0,
-        5,
-        5
+        10,
+        0
       ]
     ]
   },
   "git_commit": "735fca4908d09fb4ed6b7734bd9ad9e1f9e784fa",
   "timestamp_utc": "2026-07-26T19:55:12.822041+00:00",
-  "artifact_path": "models\\stress_mlp.keras"
+  "artifact_path": "models\\stress_mlp.keras",
+  "correction_note": "The held_out_test numbers originally recorded here (accuracy=0.644, macro_f1=0.633) were WRONG -- computed by final_holdout_check(), which retrained a throwaway MLP internally (using the no-external-validation fallback path) instead of scoring this actual saved model. Corrected 2026-07-27 by directly scoring the real artifact_path model with no retraining. See PLAN.md Phase 2 section."
 }

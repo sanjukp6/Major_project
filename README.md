@@ -161,16 +161,25 @@ confirming those subjects genuinely hurt performance, consistent with the rPPG v
 above. The two cohort views disagreed on the outright winner; **MLP was selected** after
 also checking the held-out `splits/test.csv` (never touched by CV) per the decided
 tiebreaker: MLP did not show a drop vs. its CV numbers and did not lose to Logistic
-Regression there either (0.431 vs 0.385 macro-F1 on that check; the actual final model,
-trained with proper early-stopping against `splits/val.csv`, scored even better: accuracy
-0.644, macro-F1 0.633). MLP was also the only candidate meeting the actual deployment
-requirement (native TFLite export), though that wasn't what decided it.
+Regression there either (0.431 vs 0.385 macro-F1 on that check).
+
+**⚠️ Correction (2026-07-27)**: the final model's reported held-out accuracy (originally
+0.644/0.633) was **wrong** — a bug in `11_train_final_model.py` scored a different,
+throwaway retrained MLP instead of the actual saved model. The real saved model's held-out
+accuracy is **0.289, macro-F1 0.294** — worse than Logistic Regression's real result and
+the dummy baseline. Per the student's own stated criteria, this should trigger
+reconsidering the MLP selection; that reconsideration is deliberately deferred to the
+20→40 subject rescale currently in progress, since Phase 2 gets rerun anyway. The
+reporting bug itself is fixed regardless (`evaluate.evaluate_fitted_model()` + regression
+test). Full writeup in `PLAN.md`'s "Bug found during a code audit" section.
 
 **Export**: `scripts/12_export_tflite.py` converts `models/stress_mlp.keras` →
 `models/stress_classifier.tflite` (4.1KB, dynamic-range quantized) and verifies every
 held-out test sample's predicted class matches the pre-conversion model exactly before
 trusting the file (`outputs/reports/tflite_export_report.md`) — result: 0 mismatches, 0.0
-probability drift.
+probability drift. This proves the conversion is numerically faithful, **not** that the
+underlying model is accurate — per the correction above, it currently isn't. Treat both
+files as provisional until model selection is revisited.
 
 **Artifacts**: `models/stress_mlp.keras` (trained model), `models/model_card.json`
 (feature order, label order, training subjects, git commit — the contract any future
@@ -182,6 +191,18 @@ cluster fairly close together (macro-F1 ~0.44-0.52) — this is a real small-N c
 not a sign anything is broken. The CHROM (training) vs. Presage (deployment) rPPG mismatch
 above remains unresolved. Hyperparameter tuning was deliberately skipped in Round 1 — a
 natural, separate follow-up for whichever candidate(s) look worth the extra effort.
+
+**Code audit before scaling to 40 subjects (2026-07-27)**: prompted by the tertile
+labeling crash (see Phase 1 section above), an audit turned up the final-model accuracy
+bug described in the correction above, plus several lower-severity findings —
+`labeling.py`'s `task_based` strategy crashes via its real call path (untested), config
+values (`modeling.candidates`/`selected_model`) aren't validated against typos, and most
+notably: `pipeline.py` drops scattered face-tracking-loss frames before CHROM processing
+without accounting for the resulting timing gap, verified to cause ~14bpm HR errors in a
+synthetic test — plausibly a real contributor to T2's already-higher error and the
+persistent Moderate/High classification weakness. None of these are fixed yet except the
+final-model accuracy bug (fixed regardless of the model-selection question) — full list
+and reasoning in `PLAN.md`.
 
 ## Dataset: UBFC-Phys
 

@@ -244,31 +244,100 @@ trusted-only), with all four candidates clustered fairly close together (macro-F
 0.44-0.52) -- expected given only 20 subjects and labels derived from a noisy self-report
 median split, not a bug.
 
-**Selection**: per the student's own tiebreaker criteria, ran the final held-out
+**Selection (initial, later corrected -- see "Bug: wrong final-model accuracy reported"
+below)**: per the student's own tiebreaker criteria, ran the final held-out
 `splits/test.csv` check (3 subjects, never touched by CV) for both MLP and Logistic
 Regression before deciding. MLP: accuracy 0.511/macro-F1 0.431 (quick check with an
 internal random early-stopping split) -- Logistic Regression: 0.422/0.385. MLP did not
 show a drop relative to CV, and Logistic Regression did not outperform it, satisfying the
-student's stated criteria to finalize MLP. The actual final model (trained with proper
-early stopping against `splits/val.csv` rather than the internal-split approximation used
-for the quick comparison) scored notably better on the same held-out test: accuracy 0.644,
-macro-F1 0.633 -- confirming the choice, and a reminder that early-stopping validation
-quality materially affects small-dataset MLP results, not just architecture choice.
+student's stated criteria to finalize MLP. The actual final model (trained via
+`11_train_final_model.py` with proper early stopping against `splits/val.csv`) was
+initially *reported* as scoring notably better on the same held-out test: accuracy 0.644,
+macro-F1 0.633. **This number was wrong -- see below.**
+
+### Bug found during a code audit (2026-07-27): wrong final-model accuracy reported
+
+While auditing the codebase before scaling to 40 subjects (prompted by finding the tertile
+labeling crash above), a review agent found that `11_train_final_model.py`'s reported
+held-out accuracy (0.644/0.633) was **not the accuracy of the model it actually saved**.
+It called `evaluate.final_holdout_check()`, which always fits a *fresh* model internally --
+for the MLP specifically, that path takes `train.KerasMLPClassifier.fit()`'s
+internal-random-split early-stopping fallback (since no external validation set is passed
+through), producing a materially different model than the one trained with real validation
+data (`splits/val.csv`) and saved to `models/stress_mlp.keras`. The reported number was
+scoring that other, throwaway, never-saved model.
+
+**Verified independently** (not just taking the agent's word) by loading the actual saved
+`models/stress_mlp.keras` and scoring it directly against `splits/test.csv`: **real
+accuracy 0.289, macro-F1 0.294** -- worse than the dummy majority-class baseline, and
+clearly worse than Logistic Regression's real (and correctly-measured all along) held-out
+result. Retraining the real process (proper `splits/val.csv` early stopping) 3 more times
+gave 0.511/0.400/0.511 accuracy -- better than the specific saved run, but with real
+run-to-run variance and no consistent win over Logistic Regression.
+
+Per the student's own stated criteria ("if Logistic Regression clearly outperforms,
+reconsider"), this **should trigger reconsidering the MLP selection** -- but per the
+student's explicit direction, that reconsideration is deliberately deferred until the
+20->40 subject rescale is done, since Phase 2 evaluation/training/export get rerun anyway.
+
+**Fix applied** (not deferred -- this part is a clear-cut bug regardless of which model
+wins): added `evaluate.evaluate_fitted_model(model, X_test, y_test)`, which scores an
+already-fitted model object directly with zero retraining, and switched
+`11_train_final_model.py` to use it instead of `final_holdout_check`. Regression test:
+`tests/test_modeling_evaluate.py::test_evaluate_fitted_model_does_not_retrain` (a fake
+model whose `.fit()` raises an assertion error if ever called). `models/model_card.json`
+and `outputs/reports/final_model_report.md`/`tflite_export_report.md` corrected in place
+with the real numbers and a note -- the existing `stress_mlp.keras`/`stress_classifier.tflite`
+files are left on disk but flagged as provisional, not a finalized deployment artifact.
+
+**Same audit found several other findings**, lower severity or not yet acted on:
+- `labeling.py`'s `task_based` strategy crashes immediately via the real `get_strategy()`
+  call path (untested call shape) -- confirmed, not yet fixed.
+- Tertile splitting can still crash on tied quantiles even after the `ordered=False` fix
+  above (bin *edges* colliding, not just labels) -- lower priority since median won anyway.
+- `StratifiedGroupKFold` can silently drop a class from a fold's training set when that
+  class is concentrated in few subjects (already true today: several subjects have zero
+  High or zero Moderate windows) -- worth watching as the cohort grows to 40.
+- The MLP's internal early-stopping validation carve-out (used during CV, when no external
+  val set is available) isn't really randomized across folds -- same relative row
+  positions chosen every time due to identical fold sizes and a freshly-reseeded RNG.
+- `config.modeling.candidates`/`selected_model` aren't validated against real candidate
+  names (a typo crashes with a raw `KeyError`); `config.modeling.features` is documented
+  but never actually read anywhere in the code -- silently does nothing.
+- `scripts/12_export_tflite.py`'s refusal gate only checks `model_card.json`'s own
+  recorded `selected_model`, never cross-checks the live config -- a stale model_card.json
+  could pass unnoticed.
+- **Most significant of the "not yet acted on" group**: `pipeline.py` drops NaN
+  (face-not-detected) frames before CHROM processing, but the remaining array is still
+  treated as uniformly sampled at the original fps -- silently wrong for any window with
+  *scattered* (non-trailing) tracking gaps, since the compacted timeline no longer matches
+  real elapsed time. Verified independently with a synthetic reproduction: 15% scattered
+  frame drops (well above the pipeline's 50% valid-frames cutoff, so NOT excluded) produced
+  a 14bpm HR error. Plausibly a real contributor to T2's already-observed higher error
+  (11.07bpm MAE vs. T1's 3.99bpm) and the persistent Moderate/High classification weakness,
+  since active tasks (talking, movement) are more likely to cause brief scattered tracking
+  loss than the stationary T1 baseline. **Deliberately not fixed yet** -- a proper fix
+  (e.g. interpolating across gaps instead of dropping them) would require reprocessing and
+  re-validating already-reported numbers across the whole project, a decision left to the
+  student rather than made unilaterally.
 
 **Deployability was a separate, second step after selection**, not baked into the
 selection rule: MLP is the only candidate that's natively TFLite-exportable via
 `tf.lite.TFLiteConverter`. The other three (sklearn models) have no supported path --
 `tensorflow_decision_forests` (the standard sklearn-tree-to-TFLite route) has no Windows
-pip wheel, a concrete blocker on this dev machine, not just an inconvenience. This did not
-end up mattering for the actual decision since MLP won/was competitive on accuracy
-regardless, but it's documented because it would have forced a retrain-vs-ONNX judgment
-call if a non-MLP candidate had won clearly.
+pip wheel, a concrete blocker on this dev machine, not just an inconvenience. At the time
+this was written it looked like it didn't end up mattering since MLP appeared to win --
+now that the accuracy-reporting bug above is understood, this retrain-vs-ONNX judgment call
+may still be live and should be revisited alongside the model-selection reconsideration.
 
-**TFLite export verified, not assumed**: `scripts/12_export_tflite.py` converts and then
-immediately checks the exported file's predictions against the source Keras model on all
-45 held-out test samples (`export_tflite.verify_matches`) before trusting it -- same
-"build an explicit guard" philosophy as `IncompleteTraceError`. Result: 0 mismatches, 0.0
-max probability drift, 4.1KB file.
+**TFLite export verified, not assumed -- but verification proves conversion correctness,
+not model accuracy**: `scripts/12_export_tflite.py` converts and then immediately checks
+the exported file's predictions against the source Keras model on all 45 held-out test
+samples (`export_tflite.verify_matches`) before trusting it -- same "build an explicit
+guard" philosophy as `IncompleteTraceError`. Result: 0 mismatches, 0.0 max probability
+drift, 4.1KB file. This confirms the `.tflite` file faithfully reproduces
+`stress_mlp.keras`'s behavior -- it says nothing about whether that source model is any
+good, which per the bug above, it currently isn't.
 
 **Unresolved risk, explicitly not solved here**: the model is trained on CHROM-derived HRV
 feature distributions (Phase 1's substitute for Presage SDK). At real deployment, Presage
