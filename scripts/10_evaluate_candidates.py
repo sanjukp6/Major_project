@@ -1,6 +1,7 @@
 """Phase 2, Round 1: compares four model candidates (Logistic Regression, Random Forest,
 SVM, MLP) + a dummy baseline via subject-grouped cross-validation, on both the full
-20-subject cohort and the trusted-only (s8/s9/s14 excluded) ablation. Writes
+cohort and the trusted-only (flagged subjects excluded, per outputs/reports/
+subject_trust_flags.csv) ablation. Writes
 outputs/reports/model_comparison_report.md (human-readable) and
 outputs/reports/model_comparison_metrics.csv (machine-readable, git-tracked so metric
 changes across reruns are diffable).
@@ -75,9 +76,18 @@ def main():
                   "(StratifiedGroupKFold), out-of-fold predictions pooled before computing "
                   "metrics. See PLAN.md for full methodology.\n")
 
+    n_subjects = features.subject_id.nunique()
+    n_trusted = trust_flags.loc[trust_flags["trusted"], "subject_id"].nunique()
+    flagged_subjects = sorted(trust_flags.loc[~trust_flags["trusted"], "subject_id"].unique())
+
     metrics_rows = []
-    for cohort_key, cohort_label in [("full_cohort", "Full cohort (20 subjects)"),
-                                      ("trusted_only", "Trusted-only ablation (s8/s9/s14 excluded)")]:
+    cohort_labels = {
+        "full_cohort": f"Full cohort ({n_subjects} subjects)",
+        "trusted_only": f"Trusted-only ablation ({n_trusted} subjects; "
+                         f"{', '.join(flagged_subjects)} excluded)",
+    }
+    for cohort_key in ["full_cohort", "trusted_only"]:
+        cohort_label = cohort_labels[cohort_key]
         cohort_results = results[cohort_key]
         lines.append(f"## {cohort_label}\n")
         table = summary_table(cohort_results)
@@ -121,11 +131,11 @@ def main():
                       "in `config.modeling.selected_model` -- one held-out check should not "
                       "override CV alone, but a large disagreement is worth investigating.")
     else:
-        lines.append("\nThe two cohort views disagree on the winner -- this itself is useful "
-                      "information (sensitivity to the 3 flagged subjects). Do not silently "
-                      "pick one; read the full tables above and the per-fold breakdown before "
-                      "deciding, and note the reasoning in `config.yaml`'s "
-                      "`modeling.selected_model` comment.")
+        lines.append(f"\nThe two cohort views disagree on the winner -- this itself is useful "
+                      f"information (sensitivity to the {len(flagged_subjects)} flagged "
+                      "subjects). Do not silently pick one; read the full tables above and the "
+                      "per-fold breakdown before deciding, and note the reasoning in "
+                      "`config.yaml`'s `modeling.selected_model` comment.")
     if not results["full_cohort"][winner_full]["exportable"]:
         lines.append(f"\n**Note**: {DISPLAY_NAMES.get(winner_full, winner_full)} is not natively "
                       "TFLite-exportable. See PLAN.md's \"Deployability\" section for the two "
