@@ -10,6 +10,7 @@ from stresspipe.config import Config
 from stresspipe.physiological.hrv_features import compute_hrv_manual
 from stresspipe.physiological.rppg_chrom import chrom_pulse_signal
 from stresspipe.physiological.signal_processing import bandpass_filter, detect_peaks, rr_intervals_ms
+from stresspipe.pipeline import MIN_VALID_FRAMES_FRAC
 from stresspipe.windowing import make_windows
 
 BVP_FS_HZ = 64.0  # confirmed from s1: 11520 rows / 180s
@@ -36,11 +37,18 @@ def validate_video(video_row: pd.Series, trace: pd.DataFrame, cfg: Config) -> li
 
     rows = []
     for w in windows:
-        window_trace = trace.iloc[w.start_frame:w.end_frame].dropna(subset=["roi_r", "roi_g", "roi_b"])
-        if len(window_trace) < 0.5 * (w.end_frame - w.start_frame):
+        window_trace = trace.iloc[w.start_frame:w.end_frame]
+        n_frames = w.end_frame - w.start_frame
+        roi = window_trace[["roi_r", "roi_g", "roi_b"]]
+        n_valid = roi.notna().all(axis=1).sum()
+        if n_valid < MIN_VALID_FRAMES_FRAC * n_frames:
             continue
 
-        rgb = window_trace[["roi_r", "roi_g", "roi_b"]].values
+        # Interpolate across face-tracking-loss gaps instead of dropping those frames --
+        # see pipeline.py's process_video_row for the full rationale (same bug, duplicated
+        # here since this module has its own independent windowing/CHROM pass for
+        # ground-truth comparison rather than reusing process_video_row's).
+        rgb = roi.interpolate(method="linear", limit_direction="both").values
         pulse = chrom_pulse_signal(rgb, video_row.fps, band=(cfg.rppg.band_low_hz, cfg.rppg.band_high_hz))
         peaks = detect_peaks(pulse, video_row.fps, cfg.rppg.min_hr_bpm, cfg.rppg.max_hr_bpm)
         rr = rr_intervals_ms(peaks, video_row.fps)
