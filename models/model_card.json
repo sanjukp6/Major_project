@@ -61,7 +61,8 @@
   ],
   "n_train_rows": 575,
   "trained_on_trusted_only": false,
-  "mlp_chosen_seed": 43,
+  "baseline_relative_features": true,
+  "mlp_chosen_seed": 42,
   "held_out_test": {
     "subjects": [
       "s16",
@@ -74,27 +75,27 @@
       "s39",
       "s48"
     ],
-    "accuracy": 0.5555555555555556,
-    "macro_f1": 0.5376728801386336,
+    "accuracy": 0.6074074074074074,
+    "macro_f1": 0.6052774386107719,
     "confusion_matrix": [
       [
-        41,
-        3,
-        1
+        36,
+        5,
+        4
       ],
       [
-        10,
-        21,
-        9
+        2,
+        15,
+        23
       ],
       [
-        3,
-        34,
-        13
+        1,
+        18,
+        31
       ]
     ]
   },
-  "git_commit": "f47f3944c4da9209f561af3165290076287eccfa",
-  "timestamp_utc": "2026-08-02T14:27:12.928865+00:00",
+  "git_commit": "e6c9a09790a251927c64cbb392b857ac40ab054a",
+  "timestamp_utc": "2026-08-02T15:24:19.967766+00:00",
   "artifact_path": "models\\stress_mlp.keras"
 }

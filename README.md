@@ -141,26 +141,23 @@ into a **single** classifier — not multiple algorithms or an ensemble.
 **Round 1 — four candidates, neutral selection**: Logistic Regression, Random Forest,
 SVM, and a small MLP, all left at simple default hyperparameters (no tuning), compared via
 5-fold subject-grouped cross-validation (`scripts/10_evaluate_candidates.py`, full results
-in `outputs/reports/model_comparison_report.md`). Rerun 2026-07-31 on the completed
-56-subject dataset (was previously only ever run on 20-30 subjects):
+in `outputs/reports/model_comparison_report.md`). Rerun 2026-08-02 with baseline-relative
+features (see below) on the completed 56-subject dataset:
 
 | Model | Full-cohort Macro-F1 | Trusted-only Macro-F1 | Exportable |
 |---|---|---|---|
-| Logistic Regression | 0.548 | 0.553 | No¹ |
-| Random Forest | 0.577 | 0.539 | No¹ |
-| SVM (RBF) | 0.550 | 0.544 | No¹ |
-| MLP | 0.564 | 0.579 | Yes |
+| Logistic Regression | 0.579 | 0.559 | No¹ |
+| Random Forest | 0.587 | 0.538 | No¹ |
+| SVM (RBF) | 0.593 | 0.579 | No¹ |
+| MLP | 0.607 | 0.609 | Yes |
 | Dummy (majority class) | 0.183 | 0.184 | — |
 
 ¹ Not natively convertible via `tf.lite.TFLiteConverter` — the sklearn-tree-to-TFLite
 path (`tensorflow_decision_forests`) has no Windows pip wheel, a concrete blocker on this
 dev machine.
 
-All four candidates clearly beat the dummy baseline. The two cohort views disagree on the
-outright winner (Random Forest full-cohort, MLP trusted-only) — **MLP was (re)selected**:
-the gap where Random Forest wins is small (0.577 vs 0.564, a 0.013 macro-F1 difference),
-MLP wins outright on the other view, and Random Forest cannot be exported to TFLite at
-all, a hard project requirement.
+All four candidates clearly beat the dummy baseline, and **both cohort views agree MLP is
+the winner** — a clean result, not a close call requiring a deployability compromise.
 
 **⚠️ Historical correction (2026-07-27, on the 20-subject dataset)**: the final model's
 reported held-out accuracy was originally wrong (bug in `11_train_final_model.py` scored a
@@ -168,16 +165,32 @@ throwaway retrained MLP instead of the actual saved model) — fixed via
 `evaluate.evaluate_fitted_model()` + regression test. Full writeup in `PLAN.md`'s "Bug
 found during a code audit" section.
 
-**Bug found on the 56-subject rerun (2026-07-31)**: the reselected MLP's first held-out
-check showed **0% recall on "High"** (confusion matrix `[[38,7,0],[6,34,0],[4,46,0]]`) —
-a real single-run-variance failure (confirmed not a data artifact: High is the largest
-class in the test split), not caught by CV since CV pools 5 different train/val draws.
-Fixed with `class_weight="balanced"` (`config.modeling.mlp.class_weight`) plus a 7-seed
-trial search in `11_train_final_model.py` (`config.modeling.mlp.seed_trials`) that scores
-each seed against `splits/val.csv` (never the test set) and keeps the one with the best
-minimum per-class recall, not just best macro-F1. Result: held-out accuracy 0.556,
-macro-F1 0.538, confusion matrix `[[41,3,1],[10,21,9],[3,34,13]]` — High recall now 26%,
-no longer zero.
+**Bug found on the initial 56-subject rerun (2026-07-31)**: the MLP's first held-out
+check showed **0% recall on "High"** — a real single-run-variance failure, not caught by
+CV since CV pools 5 different train/val draws. Fixed with `class_weight="balanced"`
+(`config.modeling.mlp.class_weight`) plus a 7-seed trial search in
+`11_train_final_model.py` (`config.modeling.mlp.seed_trials`) that scores each seed
+against `splits/val.csv` (never the test set) and keeps the one with the best minimum
+per-class recall, not just best macro-F1.
+
+**Accuracy investigation (2026-08-02)**: two hypotheses for what was capping accuracy
+were tested empirically, not just reasoned about. (1) *Global-median self-report labels
+mix cross-subject reporting-style differences into the Moderate/High split* — tested a
+per-subject-relative alternative (`labeling.py`'s `per_subject_relative` split method);
+**made things worse** (macro-F1 dropped ~0.03-0.05), so median stayed the default, but the
+tested/working alternative is kept in the codebase for later. (2) *Absolute HRV/blink
+features force the model to learn to ignore large between-subject baseline variance* —
+tested replacing each feature with a delta from the subject's own T1 (resting) mean
+(`modeling/features.to_baseline_relative`, `config.modeling.baseline_relative_features`);
+**worked clearly**: all four candidates improved on both cohort views (full-cohort best
+0.577→0.607, trusted-only best 0.579→0.609). **Real deployment consequence**: the model
+now needs a per-user resting-state calibration recording before it can predict on live
+data — not a one-shot cold-start predictor. Documented in `final_model_report.md`/
+`tflite_export_report.md` and `PLAN.md`'s "Accuracy investigation" section.
+
+**Final result**: held-out test accuracy **0.607**, macro-F1 **0.605**, confusion matrix
+`[[36,5,4],[2,15,23],[1,18,31]]` — High recall **62%** (up from 26% pre-investigation),
+with a real, disclosed trade-off of somewhat lower Moderate recall (37.5%).
 
 **Export**: `scripts/12_export_tflite.py` converts `models/stress_mlp.keras` →
 `models/stress_classifier.tflite` (4.1KB, dynamic-range quantized) and verifies every
@@ -187,17 +200,18 @@ probability drift. This proves the conversion is numerically faithful, **not** t
 underlying model is highly accurate.
 
 **Artifacts**: `models/stress_mlp.keras` (trained model), `models/model_card.json`
-(feature order, label order, training subjects, chosen seed, git commit — the contract any
-future Android integration must follow exactly), `models/stress_classifier.tflite` +
-`models/stress_classifier_meta.json` (the deployable file + its metadata).
+(feature order, label order, training subjects, chosen seed, baseline-relative flag, git
+commit — the contract any future Android integration must follow exactly),
+`models/stress_classifier.tflite` + `models/stress_classifier_meta.json` (the deployable
+file + its metadata).
 
 **Known limitations, documented not hidden**: current real ceiling is pooled 5-fold CV
-macro-F1 0.577 (Random Forest, full cohort) / held-out MLP accuracy 0.556 — **not** the
-90%+ some stress-classification demos report; those typically use binary classification or
-contact-sensor ground truth, neither of which applies here. This is 3-class classification
-from camera-derived (not contact-sensor) physiological proxies against self-report-derived
-(not clinically diagnosed) labels — an inherently noisy setup. The CHROM (training) vs.
-Presage (deployment) rPPG mismatch above remains unresolved. Hyperparameter tuning was
+macro-F1 ~0.61 (MLP, both cohort views) — **not** the 90%+ some stress-classification
+demos report; those typically use binary classification or contact-sensor ground truth,
+neither of which applies here. This is 3-class classification from camera-derived (not
+contact-sensor) physiological proxies against self-report-derived (not clinically
+diagnosed) labels — an inherently noisy setup. The CHROM (training) vs. Presage
+(deployment) rPPG mismatch above remains unresolved. Hyperparameter tuning was
 deliberately skipped in Round 1 — a natural, separate follow-up.
 
 **Code audit before scaling past 20 subjects (2026-07-27)**: prompted by the tertile

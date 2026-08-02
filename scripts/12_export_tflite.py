@@ -18,7 +18,7 @@ import tensorflow as tf
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_split
 from stresspipe.modeling.export_tflite import convert_to_tflite, verify_matches
-from stresspipe.modeling.features import get_feature_label_arrays
+from stresspipe.modeling.features import get_feature_label_arrays, to_baseline_relative
 
 
 def main():
@@ -52,6 +52,15 @@ def main():
               f"before exporting.")
         sys.exit(1)
 
+    card_baseline_flag = model_card.get("baseline_relative_features", False)
+    if card_baseline_flag != cfg.modeling.baseline_relative_features:
+        print(f"model_card.json was trained with baseline_relative_features="
+              f"{card_baseline_flag}, but config.yaml's modeling.baseline_relative_features "
+              f"is currently {cfg.modeling.baseline_relative_features} -- verifying against "
+              f"wrongly-scaled test features would be meaningless. Rerun "
+              f"11_train_final_model.py so the saved artifact matches the live config.")
+        sys.exit(1)
+
     if model_card["selected_model"] != "mlp":
         print(f"model_card.json records selected_model='{model_card['selected_model']}', not 'mlp'.\n"
               "Genuine TFLite export isn't natively supported for sklearn models via "
@@ -68,6 +77,8 @@ def main():
     tflite_bytes = convert_to_tflite(keras_model, optimize=cfg.modeling.export.optimize)
 
     test_df = load_split(cfg, "test")
+    if cfg.modeling.baseline_relative_features:
+        test_df = to_baseline_relative(test_df, feature_cols=model_card["model_features"])
     X_test, _, _ = get_feature_label_arrays(test_df, feature_cols=model_card["model_features"])
     result = verify_matches(keras_model, tflite_bytes, X_test)
 
@@ -84,6 +95,7 @@ def main():
         model_features=model_card["model_features"],
         label_order=model_card["label_order"],
         source_model=model_card["artifact_path"],
+        baseline_relative_features=card_baseline_flag,
         optimize=cfg.modeling.export.optimize,
         verification=dict(
             all_match=result.all_match, n_mismatches=result.n_mismatches,
@@ -109,6 +121,14 @@ def main():
         f"- Feature order (must be matched exactly by any caller): {model_card['model_features']}",
         f"- Label order (output index 0/1/2): {model_card['label_order']}",
     ]
+    if card_baseline_flag:
+        report_lines.append(
+            "\n**Deployment requirement**: features are baseline-relative (delta from the "
+            "subject's own T1/resting mean). Any caller of this .tflite file must first "
+            "collect a short resting-state calibration recording per user and subtract its "
+            "per-feature mean before feeding live windows to the model -- this is not a "
+            "one-shot cold-start predictor."
+        )
     (out_dir / "tflite_export_report.md").write_text("\n".join(report_lines))
     print(f"Wrote {out_dir / 'tflite_export_report.md'}")
 

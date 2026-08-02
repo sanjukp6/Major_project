@@ -33,7 +33,7 @@ class SelfReportSplitLabeling(LabelingStrategy):
     manifest is passed in -- never a hardcoded threshold."""
 
     def __init__(self, split_method: str = "median"):
-        if split_method not in ("median", "tertile"):
+        if split_method not in ("median", "tertile", "per_subject_relative"):
             raise ValueError(f"Unknown split_method: {split_method}")
         self.split_method = split_method
 
@@ -51,6 +51,8 @@ class SelfReportSplitLabeling(LabelingStrategy):
             # stress rows rather than leaving everything unlabeled.
             out.loc[out["task"] == "T2", "label"] = MODERATE
             out.loc[out["task"] == "T3", "label"] = HIGH
+        elif self.split_method == "per_subject_relative":
+            self._assign_per_subject_relative(out, scored, delta)
         else:
             scored_delta = delta.loc[scored.index]
             if self.split_method == "median":
@@ -76,6 +78,33 @@ class SelfReportSplitLabeling(LabelingStrategy):
 
         out["has_label"] = out["label"].notna()
         return out
+
+    @staticmethod
+    def _assign_per_subject_relative(out: pd.DataFrame, scored: pd.DataFrame,
+                                      delta: pd.Series) -> None:
+        """Median/tertile compare each row's delta against a threshold computed across ALL
+        subjects -- but self-reported anxiety isn't on a shared scale between people (one
+        subject's "big" delta is another's "small" one), so a global threshold partly
+        measures who over/under-reports rather than which task was more stressful for them.
+        This strategy instead compares each subject's own T2 vs T3 delta: whichever is
+        higher becomes High, the other Moderate. Requires both deltas present for a
+        subject -- with only one there's no valid within-subject comparison to make, so
+        that subject's stress-task rows are left unlabeled rather than guessed. Mutates
+        `out["label"]` in place for the resolved subjects; ties default T3 (mental
+        arithmetic, the dataset's more demanding stress task) to High."""
+        scored = scored.copy()
+        scored["delta"] = delta.loc[scored.index]
+        per_subject_task_delta = scored.groupby(["subject_id", "task"])["delta"].first().unstack()
+        if not {"T2", "T3"}.issubset(per_subject_task_delta.columns):
+            return  # this cohort has no subject with both T2 and T3 self-report data
+        complete = per_subject_task_delta.dropna(subset=["T2", "T3"])
+
+        for subject_id, row in complete.iterrows():
+            high_task = "T2" if row["T2"] > row["T3"] else "T3"
+            low_task = "T3" if high_task == "T2" else "T2"
+            subj_mask = out["subject_id"] == subject_id
+            out.loc[subj_mask & (out["task"] == high_task), "label"] = HIGH
+            out.loc[subj_mask & (out["task"] == low_task), "label"] = MODERATE
 
 
 def get_strategy(name: str, **kwargs) -> LabelingStrategy:

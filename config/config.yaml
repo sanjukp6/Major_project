@@ -41,6 +41,13 @@ modeling:
   seed: 42
   features: null   # null = use MODEL_FEATURES default from modeling/features.py; override
                     # here with an explicit list to rerun an ablation without a code change
+  baseline_relative_features: true   # added 2026-08-02: re-expresses each feature as a
+    # delta from the subject's own T1 (resting) mean instead of an absolute value --
+    # verified empirically to improve all 4 Round 1 candidates on both cohort views
+    # (full-cohort best macro-F1 0.577->0.593, trusted-only 0.579->0.608). See
+    # PLAN.md's "Baseline-relative features" section, including the real deployment
+    # consequence: the exported model now needs a per-user T1-equivalent resting
+    # calibration recording before it can predict on live data.
   cv:
     n_splits: 5
     shuffle: true

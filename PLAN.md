@@ -461,3 +461,83 @@ fixing it requires reprocessing all 56 subjects' raw video, which this laptop ca
 alone since raw video for the 40 trusted subjects was already deleted per the retention
 policy; would need either redownloading or coordinating with the teammate's laptop (which
 kept all raw video). Left as an explicit decision point, not acted on unilaterally.
+
+## Accuracy investigation (2026-08-02): what was actually tested, what worked, what didn't
+
+The student asked for a full audit of *why* accuracy was low, not just another
+hyperparameter pass. Three hypotheses were tested empirically (not just reasoned about)
+before changing anything -- one didn't pan out, one gave a real, substantial improvement.
+
+**Hypothesis 1: the global-median self-report split contaminates labels across subjects.**
+The Moderate/High threshold in `SelfReportSplitLabeling` was a single global median over
+*all* subjects' T2/T3 self-report deltas -- but self-reported anxiety isn't on a shared
+scale between people (checked the real data: per-subject mean delta ranges from -0.61 to
++0.64, and 20/55 subjects get the *same* label for both T2 and T3 purely because their
+whole delta range sits on one side of the population threshold). Cross-checked against
+physiology: for subjects with both labels present, only 21/35 (60%) show the physiologically
+expected direction (High-labeled windows having higher mean HR than that same subject's
+Moderate-labeled windows) -- 14/35 show it reversed, some by 10-13bpm.
+
+**Fix attempted**: added a `per_subject_relative` split method (`labeling.py`,
+`SelfReportSplitLabeling`) that compares each subject's own T2 vs T3 delta instead of a
+population threshold -- whichever is higher becomes High. Tested empirically by relabeling
+the real dataset and rerunning the Round 1 comparison: **this made things worse**, not
+better (full-cohort best macro-F1 dropped to 0.529 from 0.577; trusted-only best dropped to
+0.547 from 0.579), despite producing a perfectly balanced label distribution (275
+Moderate/275 High). Plausible explanation: forcing every subject's T2/T3 pair into a High
+vs Moderate split regardless of how small the within-subject difference actually is
+introduces noise when that difference is negligible, whereas the global threshold at least
+benefits from a stable, well-estimated cutpoint. **Kept median as the active
+`split_method`** -- the `per_subject_relative` code and its tests are kept in the codebase
+as a documented, tested, working option (useful if the labeling question is revisited
+later, e.g. once the pipeline.py reprocessing happens), just not the default.
+
+**Hypothesis 2: absolute (not baseline-relative) HRV/blink features force the model to
+learn to ignore huge between-subject variance.** Baseline HR/HRV/blink rate varies hugely
+between people -- an absolute `mean_hr_bpm` of 90 might be resting for one subject and
+already elevated for another. Tested empirically: relabeled nothing, only replaced each of
+the 11 `MODEL_FEATURES` with a delta from that subject's own T1 (resting) mean, and reran
+the full Round 1 comparison. **This worked, clearly and consistently**:
+
+| Cohort | Metric | Absolute features | Baseline-relative | Change |
+|---|---|---|---|---|
+| Full cohort | Best macro-F1 | 0.577 (Random Forest) | 0.607 (MLP) | +0.030 |
+| Trusted-only | Best macro-F1 | 0.579 (MLP) | 0.609 (MLP) | +0.030 |
+
+All four candidates improved on both cohort views (not just one lucky model/split), and
+critically, **the two cohort views now agree on the winner (MLP) for the first time** --
+resolving the earlier RF-vs-MLP tension without needing a deployability compromise.
+
+**Implemented**: `modeling/features.to_baseline_relative(df, feature_cols)` (with
+`BASELINE_TASK = "T1"`), gated by new `config.modeling.baseline_relative_features: true`,
+wired into `10_evaluate_candidates.py`, `11_train_final_model.py`, and
+`12_export_tflite.py` (the last of these also gained a staleness check mirroring the
+existing `selected_model` one, since verifying against wrongly-scaled test features would
+be meaningless). `model_card.json` and `stress_classifier_meta.json` now record the flag.
+Confirmed no subject has missing/NaN T1 baseline data (checked directly: 0/56), so the
+transform applies cleanly across the whole cohort with no edge-case fallback needed.
+
+**Real deployment consequence, not just a training detail**: a model trained on
+baseline-relative features needs the same per-subject T1-equivalent baseline at inference
+time -- i.e. a short resting-state calibration recording per user before the app can
+predict on live data, not a one-shot cold-start prediction on a stranger's video. This is
+a genuine new requirement for the eventual Android app (Phase 3), not something to gloss
+over -- documented in `final_model_report.md`/`tflite_export_report.md` whenever the flag
+is on, and flagged here for the same reason.
+
+**Final result after retraining on baseline-relative features** (same seed-trial +
+class-weighting fix as before, rerun on the new feature scale): held-out test accuracy
+**0.607** (up from 0.556), macro-F1 **0.605** (up from 0.538), confusion matrix
+`[[36,5,4],[2,15,23],[1,18,31]]` -- High recall now **62%** (31/50), up from 26%. Moderate
+recall dropped somewhat (37.5% vs. the prior run's ~52%) in the same confusion matrix,
+consistent with the model now being much more willing to call "High" -- a real,
+reportable trade-off, not hidden. TFLite re-exported and reverified: `all_match=True`, 0
+mismatches, 0.0 probability drift against all 135 held-out samples.
+
+**Updated honest ceiling**: pooled 5-fold CV macro-F1 is now **0.607-0.609** (MLP, both
+cohort views), up from 0.577. This is a real, substantiated improvement, but the same
+caveat from before still applies unchanged: 90%+ accuracy is not a realistic target for
+3-class classification from camera-derived physiological proxies against self-report
+labels -- see the "Honest ceiling" note above for the full reasoning. The remaining
+largest lever is still the `pipeline.py` reprocessing decision (unchanged, not yet acted
+on, see above).

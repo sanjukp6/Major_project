@@ -17,7 +17,9 @@ import numpy as np
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_split, load_trust_flags, filter_trusted
 from stresspipe.modeling.evaluate import evaluate_fitted_model
-from stresspipe.modeling.features import LABEL_ORDER, get_feature_label_arrays, resolve_feature_cols
+from stresspipe.modeling.features import (
+    LABEL_ORDER, get_feature_label_arrays, resolve_feature_cols, to_baseline_relative,
+)
 from stresspipe.modeling.train import CANDIDATE_BUILDERS, train_candidate
 
 
@@ -44,6 +46,13 @@ def main():
     train_df = load_split(cfg, "train")
     val_df = load_split(cfg, "val")
     test_df = load_split(cfg, "test")
+
+    if cfg.modeling.baseline_relative_features:
+        feature_cols_for_baseline = resolve_feature_cols(cfg)
+        train_df = to_baseline_relative(train_df, feature_cols=feature_cols_for_baseline)
+        val_df = to_baseline_relative(val_df, feature_cols=feature_cols_for_baseline)
+        test_df = to_baseline_relative(test_df, feature_cols=feature_cols_for_baseline)
+        print("Using baseline-relative features (each subject's own T1 mean subtracted)")
 
     if cfg.modeling.ablation.train_on_trusted_only:
         trust_flags = load_trust_flags(cfg)
@@ -110,6 +119,7 @@ def main():
         train_subjects=sorted(train_df.subject_id.unique().tolist()),
         n_train_rows=len(train_df),
         trained_on_trusted_only=cfg.modeling.ablation.train_on_trusted_only,
+        baseline_relative_features=cfg.modeling.baseline_relative_features,
         mlp_chosen_seed=chosen_seed,
         held_out_test=dict(
             subjects=sorted(test_df.subject_id.unique().tolist()),
@@ -136,6 +146,14 @@ def main():
         f"- Confusion matrix (rows=true, cols=predicted, order Relaxed/Moderate/High): "
         f"{holdout['confusion_matrix']}",
     ]
+    if cfg.modeling.baseline_relative_features:
+        report_lines.append(
+            "\n**Deployment note**: this model was trained on baseline-relative features "
+            "(each feature expressed as a delta from the subject's own T1/resting mean, "
+            "not an absolute value). Live inference needs the same per-user T1-equivalent "
+            "resting calibration recording available before predicting -- see PLAN.md's "
+            "\"Baseline-relative features\" section."
+        )
     out_dir = Path("outputs/reports")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "final_model_report.md").write_text("\n".join(report_lines))

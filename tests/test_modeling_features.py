@@ -10,6 +10,7 @@ from stresspipe.modeling.features import (
     get_feature_label_arrays,
     resolve_feature_cols,
     select_features,
+    to_baseline_relative,
 )
 
 
@@ -87,3 +88,38 @@ def test_resolve_feature_cols_honors_explicit_override():
     custom = ["mean_hr_bpm", "ear_mean"]
     cfg = SimpleNamespace(modeling=SimpleNamespace(features=custom))
     assert resolve_feature_cols(cfg) == custom
+
+
+def test_to_baseline_relative_subtracts_subjects_own_t1_mean():
+    # s1's T1 mean_hr_bpm is (70+80)/2=75 -- its T2 row (90) should become 90-75=15.
+    df = pd.DataFrame([
+        {"subject_id": "s1", "task": "T1", "mean_hr_bpm": 70.0, "ear_mean": 0.25},
+        {"subject_id": "s1", "task": "T1", "mean_hr_bpm": 80.0, "ear_mean": 0.25},
+        {"subject_id": "s1", "task": "T2", "mean_hr_bpm": 90.0, "ear_mean": 0.30},
+    ])
+    out = to_baseline_relative(df, feature_cols=["mean_hr_bpm", "ear_mean"])
+    t2_row = out.loc[out.task == "T2"].iloc[0]
+    assert t2_row["mean_hr_bpm"] == pytest.approx(15.0)
+    assert t2_row["ear_mean"] == pytest.approx(0.05)
+
+
+def test_to_baseline_relative_is_independent_per_subject():
+    # s2's own (very different) baseline must not leak into s1's transformed rows.
+    df = pd.DataFrame([
+        {"subject_id": "s1", "task": "T1", "mean_hr_bpm": 70.0},
+        {"subject_id": "s1", "task": "T2", "mean_hr_bpm": 90.0},
+        {"subject_id": "s2", "task": "T1", "mean_hr_bpm": 130.0},
+        {"subject_id": "s2", "task": "T2", "mean_hr_bpm": 90.0},
+    ])
+    out = to_baseline_relative(df, feature_cols=["mean_hr_bpm"])
+    by_subj_task = out.set_index(["subject_id", "task"])["mean_hr_bpm"]
+    assert by_subj_task[("s1", "T2")] == pytest.approx(20.0)   # 90-70
+    assert by_subj_task[("s2", "T2")] == pytest.approx(-40.0)  # 90-130, opposite sign
+
+
+def test_to_baseline_relative_raises_when_subject_has_no_baseline_task_rows():
+    df = pd.DataFrame([
+        {"subject_id": "s1", "task": "T2", "mean_hr_bpm": 90.0},  # no T1 row for s1
+    ])
+    with pytest.raises(ValueError, match="s1"):
+        to_baseline_relative(df, feature_cols=["mean_hr_bpm"])

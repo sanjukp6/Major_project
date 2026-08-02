@@ -19,7 +19,7 @@ import pandas as pd
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_labeled_features, load_trust_flags
 from stresspipe.modeling.evaluate import compare_candidates, summary_table
-from stresspipe.modeling.features import resolve_feature_cols
+from stresspipe.modeling.features import resolve_feature_cols, to_baseline_relative
 
 DISPLAY_NAMES = {
     "logistic_regression": "Logistic Regression",
@@ -59,13 +59,18 @@ def main():
     cfg = load_config()
     features = load_labeled_features(cfg)
     trust_flags = load_trust_flags(cfg)
+    feature_cols = resolve_feature_cols(cfg)
+
+    if cfg.modeling.baseline_relative_features:
+        features = to_baseline_relative(features, feature_cols=feature_cols)
+        print("Using baseline-relative features (each subject's own T1 mean subtracted)")
 
     print(f"Loaded {len(features)} windows, {features.subject_id.nunique()} subjects")
     print(f"Running {cfg.modeling.cv.n_splits}-fold subject-grouped CV for "
           f"{cfg.modeling.candidates} + dummy baseline, on both full-cohort and "
           f"trusted-only cohorts...")
 
-    results = compare_candidates(features, trust_flags, cfg, feature_cols=resolve_feature_cols(cfg))
+    results = compare_candidates(features, trust_flags, cfg, feature_cols=feature_cols)
 
     out_dir = Path("outputs/reports")
     out_dir.mkdir(parents=True, exist_ok=True)
