@@ -88,13 +88,23 @@ def process_video_row(row: pd.Series, cfg: Config) -> list[dict]:
             ear_threshold=cfg.ear.threshold, min_consec_sec=cfg.ear.min_consec_sec,
         )
 
-        valid = window_trace.dropna(subset=["roi_r", "roi_g", "roi_b"])
-        if len(valid) < MIN_VALID_FRAMES_FRAC * n_frames:
+        roi = window_trace[["roi_r", "roi_g", "roi_b"]]
+        n_valid = roi.notna().all(axis=1).sum()
+        if n_valid < MIN_VALID_FRAMES_FRAC * n_frames:
             hrv = dict(mean_hr_bpm=None, sdnn_ms=None, rmssd_ms=None, pnn50_pct=None,
                        lf_power=None, hf_power=None, lf_hf_ratio=None,
                        hrv_freq_domain_reliable=False, n_peaks_detected=0)
         else:
-            rgb = valid[["roi_r", "roi_g", "roi_b"]].values
+            # Interpolate across face-tracking-loss gaps instead of dropping those frames
+            # outright. Dropping compacts the array, so any window with *scattered*
+            # (non-trailing) gaps ends up with fewer samples than row.fps * window_sec
+            # implies -- chrom_pulse_signal/detect_peaks both assume uniform sampling at
+            # row.fps, so a compacted array silently desyncs their timing math. A
+            # synthetic repro confirmed this can cause ~14bpm HR error at 15% scattered
+            # drops (below this function's 50% cutoff, so not excluded outright).
+            # Interpolating keeps the array's length/timing intact; linear interpolation
+            # is reasonable since the physiological signal is smooth over brief dropouts.
+            rgb = roi.interpolate(method="linear", limit_direction="both").values
             pulse = chrom_pulse_signal(rgb, row.fps, band=(cfg.rppg.band_low_hz, cfg.rppg.band_high_hz),
                                         order=cfg.rppg.filter_order)
             peaks = detect_peaks(pulse, row.fps, cfg.rppg.min_hr_bpm, cfg.rppg.max_hr_bpm)

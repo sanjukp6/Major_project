@@ -337,19 +337,48 @@ needed):
 - The MLP's internal early-stopping validation carve-out (used during CV, when no external
   val set is available) isn't really randomized across folds -- same relative row
   positions chosen every time due to identical fold sizes and a freshly-reseeded RNG.
-- **Most significant of the "not yet acted on" group**: `pipeline.py` drops NaN
-  (face-not-detected) frames before CHROM processing, but the remaining array is still
-  treated as uniformly sampled at the original fps -- silently wrong for any window with
-  *scattered* (non-trailing) tracking gaps, since the compacted timeline no longer matches
-  real elapsed time. Verified independently with a synthetic reproduction: 15% scattered
-  frame drops (well above the pipeline's 50% valid-frames cutoff, so NOT excluded) produced
-  a 14bpm HR error. Plausibly a real contributor to T2's already-observed higher error
-  (11.07bpm MAE vs. T1's 3.99bpm) and the persistent Moderate/High classification weakness,
-  since active tasks (talking, movement) are more likely to cause brief scattered tracking
-  loss than the stationary T1 baseline. **Deliberately not fixed yet** -- a proper fix
-  (e.g. interpolating across gaps instead of dropping them) would require reprocessing and
-  re-validating already-reported numbers across the whole project, a decision left to the
-  student rather than made unilaterally.
+
+### `pipeline.py` NaN-frame-dropping bug -- fixed 2026-08-02
+
+Previously the most significant unfixed finding. `pipeline.py` dropped NaN
+(face-not-detected) frames before CHROM processing, but the remaining array was still
+treated as uniformly sampled at the original fps -- silently wrong for any window with
+*scattered* (non-trailing) tracking gaps, since the compacted timeline no longer matched
+real elapsed time. Verified independently with a synthetic reproduction: 15% scattered
+frame drops (well above the pipeline's 50% valid-frames cutoff, so NOT excluded) produced
+a 12.8-14bpm HR error depending on the exact synthetic signal. Plausibly a real contributor
+to T2's already-observed higher error (11.07bpm MAE vs. T1's 3.99bpm) and the persistent
+Moderate/High classification weakness, since active tasks (talking, movement) are more
+likely to cause brief scattered tracking loss than the stationary T1 baseline.
+
+**Fix**: `process_video_row` now interpolates across gaps (`pandas.Series.interpolate`,
+linear, `limit_direction="both"` so leading/trailing gaps get filled too) instead of
+dropping the NaN rows -- this keeps the array's length and per-frame timing intact, so
+`chrom_pulse_signal`/`detect_peaks`'s fixed-fps assumption stays valid. The 50%
+valid-frames cutoff before attempting CHROM at all is unchanged (still excludes windows
+too sparse to trust an interpolated reconstruction).
+
+**Regression test** (`tests/test_pipeline_frame_drops.py`): a synthetic single-tone
+pulsatile RGB signal (72bpm) with 15% scattered mid-window NaN gaps, verified the fixed
+code recovers the true rate within 5bpm, while re-running the old dropna-based logic on
+the identical synthetic data gives a 12.8bpm error -- proving the test would have caught
+the original bug, not just passing tautologically. (Building this synthetic signal
+surfaced a subtlety worth noting: CHROM's `alpha = std(X)/std(Y)` cancels *any* single
+monochromatic source spread proportionally across R/G/B to exactly zero whenever the X/Y
+coefficients share a sign -- a property of the algorithm, not a bug -- so the test's R/G/B
+amplitude ratios were deliberately chosen to land on opposite-sign coefficients.)
+
+**Important caveat: this fix does not retroactively change `data/processed/features.csv`.**
+All 830 currently-labeled rows (56 subjects) were computed with the old, buggy
+dropna-based code -- the fix only affects *future* runs of `03_run_pipeline.py`. Applying
+it for real requires reprocessing every subject's raw video and re-validating all
+currently-reported HR-error/trust numbers project-wide, which is a substantial undertaking:
+this laptop already deleted raw video for the 40 trusted subjects among s1-s56 per the
+retention policy (see "Team collaboration" section), so a full reprocessing pass isn't
+possible here alone without redownloading. The recommended path (in progress): the
+teammate's laptop kept all raw video for s31-s56 and can reprocess that 26-subject subset
+at zero new download cost, giving a real before/after comparison of the fix's actual
+impact before committing to redownloading the rest.
 
 **Deployability was a separate, second step after selection**, not baked into the
 selection rule: MLP is the only candidate that's natively TFLite-exportable via

@@ -196,23 +196,31 @@ macro-F1 0.577 (Random Forest, full cohort) / held-out MLP accuracy 0.556 — **
 90%+ some stress-classification demos report; those typically use binary classification or
 contact-sensor ground truth, neither of which applies here. This is 3-class classification
 from camera-derived (not contact-sensor) physiological proxies against self-report-derived
-(not clinically diagnosed) labels — an inherently noisy setup. The single largest
-remaining lever is the still-unfixed `pipeline.py` NaN-frame-dropping bug below, which
-would require reprocessing all 56 subjects' raw video (blocked on this laptop since raw
-video for trusted subjects was already deleted per the retention policy). The CHROM
-(training) vs. Presage (deployment) rPPG mismatch above remains unresolved. Hyperparameter
-tuning was deliberately skipped in Round 1 — a natural, separate follow-up.
+(not clinically diagnosed) labels — an inherently noisy setup. The CHROM (training) vs.
+Presage (deployment) rPPG mismatch above remains unresolved. Hyperparameter tuning was
+deliberately skipped in Round 1 — a natural, separate follow-up.
 
 **Code audit before scaling past 20 subjects (2026-07-27)**: prompted by the tertile
 labeling crash (see Phase 1 section above), an audit turned up the final-model accuracy
 bug described above, plus several lower-severity findings — `labeling.py`'s `task_based`
 strategy crashes via its real call path (untested), config values
-(`modeling.candidates`/`selected_model`) aren't validated against typos, and most notably:
-`pipeline.py` drops scattered face-tracking-loss frames before CHROM processing without
-accounting for the resulting timing gap, verified to cause ~14bpm HR errors in a synthetic
-test — plausibly a real contributor to T2's already-higher error and the persistent
-Moderate/High classification weakness. Still not fixed — full list and reasoning in
-`PLAN.md`.
+(`modeling.candidates`/`selected_model`) aren't validated against typos. Full list and
+reasoning in `PLAN.md`.
+
+**⚠️ `pipeline.py` NaN-frame-dropping bug — fixed 2026-08-02**: the same audit found that
+`pipeline.py` dropped scattered face-tracking-loss frames before CHROM processing without
+accounting for the resulting timing gap (compacting the array while still assuming the
+original fps), verified to cause ~13bpm HR errors in a synthetic test — plausibly a real
+contributor to T2's already-higher error and the persistent Moderate/High classification
+weakness. **Fixed** by interpolating across gaps instead of dropping them
+(`tests/test_pipeline_frame_drops.py` proves the fix recovers the true rate within 5bpm
+where the old code was off by ~13bpm on identical synthetic data). **This does not
+retroactively change `features.csv`** — all 830 currently-labeled rows were computed with
+the old code; applying the fix for real requires reprocessing every subject's raw video,
+which this laptop can't do alone (raw video for the 40 trusted subjects was already
+deleted per the retention policy). Next step: the teammate's laptop, which kept all raw
+video for s31–s56, reprocesses that subset first as a cheap (zero new downloads)
+before/after test of whether the fix is worth a full redownload-and-reprocess pass.
 
 ## Dataset: UBFC-Phys
 
