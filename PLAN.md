@@ -375,3 +375,60 @@ SDK is meant to power live on-device rPPG instead of CHROM -- there's no guarant
 Presage's HRV feature distributions match CHROM's closely enough for this model to
 generalize. This can't be resolved until Presage SDK access is available; re-validate the
 model against Presage-derived features before real deployment, not just assumed to transfer.
+
+## Phase 2 rerun on the full 56-subject dataset (2026-07-31)
+
+Both laptops finished processing the full UBFC-Phys cohort (s1-s56; 40 trusted / 16
+flagged). Splits, `10_evaluate_candidates.py`, `11_train_final_model.py`, and
+`12_export_tflite.py` were all rerun against the real 830-row `features.csv` (previously
+only ever run on 20-30 subjects). Also fixed `10_evaluate_candidates.py`'s cohort-size
+labels in the report, which had hardcoded "20 subjects" / "s8/s9/s14 excluded" from the
+original Phase 1 scope and no longer matched reality.
+
+**Round 1 comparison, 56 subjects**: full-cohort CV best is Random Forest (macro-F1
+0.577), trusted-only CV best is MLP (0.579) -- the two views disagree, unlike the earlier
+20-subject run where they at least clustered close together. Random Forest is not
+TFLite-exportable (no Windows wheel for `tensorflow_decision_forests`); the accuracy gap
+where it wins (0.577 vs MLP's 0.564 on the same full-cohort view) is small. **Reselected
+MLP** for this reason -- deployability decided as a genuinely close call this time, not a
+foregone conclusion, and documented as such in `config.yaml`'s `selected_model` comment.
+
+**Bug found via the held-out check, not CV**: the first `11_train_final_model.py` run
+with the reselected MLP had a real held-out-test confusion matrix of
+`[[38,7,0],[6,34,0],[4,46,0]]` -- **0% recall on "High"**, despite High being the largest
+class in the test split (50/135) and pooled CV showing ~41% recall on the same class.
+Root-caused to single-run variance in a small MLP trained once on a fixed 39-subject
+split (vs. CV's 5 different train/val draws pooled together) combined with no class
+weighting. Not a data artifact -- confirmed via `data/processed/splits/test.csv` label
+counts.
+
+**Fix**: added `class_weight="balanced"` to `KerasMLPClassifier.fit()` (via
+`sklearn.utils.class_weight.compute_class_weight`, controlled by new
+`config.modeling.mlp.class_weight`), and a seed-trial search in
+`11_train_final_model.py` (`config.modeling.mlp.seed_trials`, default 7): trains the MLP
+with `n` different seeds, scores each against `splits/val.csv` (never the test set, to
+avoid tuning against the held-out check), and keeps whichever has the best minimum
+per-class recall (tie-broken by macro-F1) -- deliberately not just best macro-F1, since
+that's exactly the metric that let the 0%-recall run look acceptable in the first place.
+`models/model_card.json` now records `mlp_chosen_seed` for traceability.
+
+**Result after the fix**: held-out test accuracy 0.556, macro-F1 0.538 (up from
+0.533/0.451), confusion matrix `[[41,3,1],[10,21,9],[3,34,13]]` -- High recall 26%
+(13/50), no longer zero. Re-exported to TFLite: `verify_matches` against all 135
+held-out samples, `all_match=True`, 0 mismatches, 0.0 max probability drift.
+
+**Honest ceiling, not a target hit**: the student asked for >90% accuracy before
+accepting any export. That is not realistic for this task as currently scoped --
+3-class stress classification from camera-derived (not contact-sensor) physiological
+proxies, against self-report-derived (not clinically diagnosed) labels, is inherently
+noisy; even the *trusted* subjects average several bpm of rPPG error against ground
+truth. Published work on comparable camera-rPPG-to-stress-class tasks generally reports
+similar (55-75%) ranges, with >90% results typically reflecting binary classification or
+contact-sensor ground truth, not this setup. **Current real ceiling: pooled 5-fold CV
+macro-F1 0.577 (Random Forest, full cohort), held-out MLP accuracy 0.556.** The single
+largest remaining lever is the still-unfixed `pipeline.py` NaN-frame-dropping bug
+documented above (synthetic repro showed ~14bpm HR error from scattered tracking gaps) --
+fixing it requires reprocessing all 56 subjects' raw video, which this laptop can't do
+alone since raw video for the 40 trusted subjects was already deleted per the retention
+policy; would need either redownloading or coordinating with the teammate's laptop (which
+kept all raw video). Left as an explicit decision point, not acted on unilaterally.

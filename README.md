@@ -141,68 +141,78 @@ into a **single** classifier — not multiple algorithms or an ensemble.
 **Round 1 — four candidates, neutral selection**: Logistic Regression, Random Forest,
 SVM, and a small MLP, all left at simple default hyperparameters (no tuning), compared via
 5-fold subject-grouped cross-validation (`scripts/10_evaluate_candidates.py`, full results
-in `outputs/reports/model_comparison_report.md`):
+in `outputs/reports/model_comparison_report.md`). Rerun 2026-07-31 on the completed
+56-subject dataset (was previously only ever run on 20-30 subjects):
 
 | Model | Full-cohort Macro-F1 | Trusted-only Macro-F1 | Exportable |
 |---|---|---|---|
-| Logistic Regression | 0.438 | 0.518 | No¹ |
-| Random Forest | 0.444 | 0.466 | No¹ |
-| SVM (RBF) | 0.467 | 0.483 | No¹ |
-| MLP | 0.472 | 0.488 | Yes |
-| Dummy (majority class) | 0.179 | 0.181 | — |
+| Logistic Regression | 0.548 | 0.553 | No¹ |
+| Random Forest | 0.577 | 0.539 | No¹ |
+| SVM (RBF) | 0.550 | 0.544 | No¹ |
+| MLP | 0.564 | 0.579 | Yes |
+| Dummy (majority class) | 0.183 | 0.184 | — |
 
 ¹ Not natively convertible via `tf.lite.TFLiteConverter` — the sklearn-tree-to-TFLite
 path (`tensorflow_decision_forests`) has no Windows pip wheel, a concrete blocker on this
 dev machine.
 
-All four candidates clearly beat the dummy baseline and all four improved on the
-trusted-only ablation (s8/s9/s14 excluded) vs. the full cohort — a good sanity check
-confirming those subjects genuinely hurt performance, consistent with the rPPG validation
-above. The two cohort views disagreed on the outright winner; **MLP was selected** after
-also checking the held-out `splits/test.csv` (never touched by CV) per the decided
-tiebreaker: MLP did not show a drop vs. its CV numbers and did not lose to Logistic
-Regression there either (0.431 vs 0.385 macro-F1 on that check).
+All four candidates clearly beat the dummy baseline. The two cohort views disagree on the
+outright winner (Random Forest full-cohort, MLP trusted-only) — **MLP was (re)selected**:
+the gap where Random Forest wins is small (0.577 vs 0.564, a 0.013 macro-F1 difference),
+MLP wins outright on the other view, and Random Forest cannot be exported to TFLite at
+all, a hard project requirement.
 
-**⚠️ Correction (2026-07-27)**: the final model's reported held-out accuracy (originally
-0.644/0.633) was **wrong** — a bug in `11_train_final_model.py` scored a different,
-throwaway retrained MLP instead of the actual saved model. The real saved model's held-out
-accuracy is **0.289, macro-F1 0.294** — worse than Logistic Regression's real result and
-the dummy baseline. Per the student's own stated criteria, this should trigger
-reconsidering the MLP selection; that reconsideration is deliberately deferred to the
-20→40 subject rescale currently in progress, since Phase 2 gets rerun anyway. The
-reporting bug itself is fixed regardless (`evaluate.evaluate_fitted_model()` + regression
-test). Full writeup in `PLAN.md`'s "Bug found during a code audit" section.
+**⚠️ Historical correction (2026-07-27, on the 20-subject dataset)**: the final model's
+reported held-out accuracy was originally wrong (bug in `11_train_final_model.py` scored a
+throwaway retrained MLP instead of the actual saved model) — fixed via
+`evaluate.evaluate_fitted_model()` + regression test. Full writeup in `PLAN.md`'s "Bug
+found during a code audit" section.
+
+**Bug found on the 56-subject rerun (2026-07-31)**: the reselected MLP's first held-out
+check showed **0% recall on "High"** (confusion matrix `[[38,7,0],[6,34,0],[4,46,0]]`) —
+a real single-run-variance failure (confirmed not a data artifact: High is the largest
+class in the test split), not caught by CV since CV pools 5 different train/val draws.
+Fixed with `class_weight="balanced"` (`config.modeling.mlp.class_weight`) plus a 7-seed
+trial search in `11_train_final_model.py` (`config.modeling.mlp.seed_trials`) that scores
+each seed against `splits/val.csv` (never the test set) and keeps the one with the best
+minimum per-class recall, not just best macro-F1. Result: held-out accuracy 0.556,
+macro-F1 0.538, confusion matrix `[[41,3,1],[10,21,9],[3,34,13]]` — High recall now 26%,
+no longer zero.
 
 **Export**: `scripts/12_export_tflite.py` converts `models/stress_mlp.keras` →
 `models/stress_classifier.tflite` (4.1KB, dynamic-range quantized) and verifies every
 held-out test sample's predicted class matches the pre-conversion model exactly before
 trusting the file (`outputs/reports/tflite_export_report.md`) — result: 0 mismatches, 0.0
 probability drift. This proves the conversion is numerically faithful, **not** that the
-underlying model is accurate — per the correction above, it currently isn't. Treat both
-files as provisional until model selection is revisited.
+underlying model is highly accurate.
 
 **Artifacts**: `models/stress_mlp.keras` (trained model), `models/model_card.json`
-(feature order, label order, training subjects, git commit — the contract any future
-Android integration must follow exactly), `models/stress_classifier.tflite` +
+(feature order, label order, training subjects, chosen seed, git commit — the contract any
+future Android integration must follow exactly), `models/stress_classifier.tflite` +
 `models/stress_classifier_meta.json` (the deployable file + its metadata).
 
-**Known limitations, documented not hidden**: only 20 subjects means all four candidates
-cluster fairly close together (macro-F1 ~0.44-0.52) — this is a real small-N constraint,
-not a sign anything is broken. The CHROM (training) vs. Presage (deployment) rPPG mismatch
-above remains unresolved. Hyperparameter tuning was deliberately skipped in Round 1 — a
-natural, separate follow-up for whichever candidate(s) look worth the extra effort.
+**Known limitations, documented not hidden**: current real ceiling is pooled 5-fold CV
+macro-F1 0.577 (Random Forest, full cohort) / held-out MLP accuracy 0.556 — **not** the
+90%+ some stress-classification demos report; those typically use binary classification or
+contact-sensor ground truth, neither of which applies here. This is 3-class classification
+from camera-derived (not contact-sensor) physiological proxies against self-report-derived
+(not clinically diagnosed) labels — an inherently noisy setup. The single largest
+remaining lever is the still-unfixed `pipeline.py` NaN-frame-dropping bug below, which
+would require reprocessing all 56 subjects' raw video (blocked on this laptop since raw
+video for trusted subjects was already deleted per the retention policy). The CHROM
+(training) vs. Presage (deployment) rPPG mismatch above remains unresolved. Hyperparameter
+tuning was deliberately skipped in Round 1 — a natural, separate follow-up.
 
-**Code audit before scaling to 40 subjects (2026-07-27)**: prompted by the tertile
+**Code audit before scaling past 20 subjects (2026-07-27)**: prompted by the tertile
 labeling crash (see Phase 1 section above), an audit turned up the final-model accuracy
-bug described in the correction above, plus several lower-severity findings —
-`labeling.py`'s `task_based` strategy crashes via its real call path (untested), config
-values (`modeling.candidates`/`selected_model`) aren't validated against typos, and most
-notably: `pipeline.py` drops scattered face-tracking-loss frames before CHROM processing
-without accounting for the resulting timing gap, verified to cause ~14bpm HR errors in a
-synthetic test — plausibly a real contributor to T2's already-higher error and the
-persistent Moderate/High classification weakness. None of these are fixed yet except the
-final-model accuracy bug (fixed regardless of the model-selection question) — full list
-and reasoning in `PLAN.md`.
+bug described above, plus several lower-severity findings — `labeling.py`'s `task_based`
+strategy crashes via its real call path (untested), config values
+(`modeling.candidates`/`selected_model`) aren't validated against typos, and most notably:
+`pipeline.py` drops scattered face-tracking-loss frames before CHROM processing without
+accounting for the resulting timing gap, verified to cause ~14bpm HR errors in a synthetic
+test — plausibly a real contributor to T2's already-higher error and the persistent
+Moderate/High classification weakness. Still not fixed — full list and reasoning in
+`PLAN.md`.
 
 ## Dataset: UBFC-Phys
 

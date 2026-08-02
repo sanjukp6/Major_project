@@ -65,12 +65,19 @@ modeling:
     batch_size: 16
     early_stopping_patience: 20
     learning_rate: 0.001
-  selected_model: mlp   # Decided 2026-07-27 after reading model_comparison_report.md: MLP
-                         # won full-cohort CV (macro-F1 0.472) and was a close 2nd on
-                         # trusted-only CV (0.488 vs Logistic Regression's 0.518); confirmed
-                         # via the held-out splits/test.csv check (MLP macro-F1 0.431 vs
-                         # LogReg 0.385 -- no drop, no reversal). Also the only candidate
-                         # that's natively TFLite-exportable, the actual deployment target.
+    class_weight: balanced   # inverse-frequency loss weighting; added 2026-07-31 after the
+                              # final model's held-out check showed 0% recall on "High"
+    seed_trials: 7   # 11_train_final_model.py trains this many seeds and keeps whichever
+                      # has the best macro-F1 on splits/val.csv (never on the test set, to
+                      # avoid tuning against the held-out check) -- added same day, same reason
+  selected_model: mlp   # Re-decided 2026-07-31 after rerunning model_comparison_report.md on
+                         # the full 56-subject dataset: Random Forest edged out full-cohort CV
+                         # (macro-F1 0.577 vs MLP's 0.564, a 0.013 gap) but MLP won trusted-only
+                         # CV outright (0.579 vs RF's 0.539). RF is not TFLite-exportable (no
+                         # Windows wheel for tensorflow_decision_forests); MLP is the only
+                         # candidate that is, and the accuracy gap on the view where RF wins is
+                         # small. Confirm against the held-out splits/test.csv check next via
+                         # 11_train_final_model.py.
   ablation:
     trust_flags_path: outputs/reports/subject_trust_flags.csv
     train_on_trusted_only: false

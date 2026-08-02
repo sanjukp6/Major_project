@@ -23,47 +23,78 @@
     "s10",
     "s12",
     "s13",
+    "s14",
     "s15",
     "s17",
     "s18",
-    "s2",
+    "s19",
     "s20",
+    "s21",
+    "s22",
+    "s23",
+    "s24",
+    "s26",
+    "s28",
+    "s3",
+    "s32",
+    "s33",
+    "s35",
+    "s38",
     "s4",
-    "s6",
+    "s40",
+    "s41",
+    "s42",
+    "s45",
+    "s46",
+    "s47",
+    "s49",
+    "s5",
+    "s51",
+    "s52",
+    "s53",
+    "s54",
+    "s55",
+    "s56",
     "s7",
     "s8",
     "s9"
   ],
-  "n_train_rows": 210,
+  "n_train_rows": 575,
   "trained_on_trusted_only": false,
+  "mlp_chosen_seed": 43,
   "held_out_test": {
     "subjects": [
-      "s11",
-      "s19",
-      "s5"
+      "s16",
+      "s2",
+      "s29",
+      "s30",
+      "s31",
+      "s34",
+      "s36",
+      "s39",
+      "s48"
     ],
-    "accuracy": 0.28888888888888886,
-    "macro_f1": 0.2935711631363805,
+    "accuracy": 0.5555555555555556,
+    "macro_f1": 0.5376728801386336,
     "confusion_matrix": [
       [
-        6,
-        2,
-        7
+        41,
+        3,
+        1
       ],
       [
-        2,
-        7,
-        11
-      ],
-      [
-        0,
         10,
-        0
+        21,
+        9
+      ],
+      [
+        3,
+        34,
+        13
       ]
     ]
   },
-  "git_commit": "735fca4908d09fb4ed6b7734bd9ad9e1f9e784fa",
-  "timestamp_utc": "2026-07-26T19:55:12.822041+00:00",
-  "artifact_path": "models\\stress_mlp.keras",
-  "correction_note": "The held_out_test numbers originally recorded here (accuracy=0.644, macro_f1=0.633) were WRONG -- computed by final_holdout_check(), which retrained a throwaway MLP internally (using the no-external-validation fallback path) instead of scoring this actual saved model. Corrected 2026-07-27 by directly scoring the real artifact_path model with no retraining. See PLAN.md Phase 2 section."
+  "git_commit": "f47f3944c4da9209f561af3165290076287eccfa",
+  "timestamp_utc": "2026-08-02T14:27:12.928865+00:00",
+  "artifact_path": "models\\stress_mlp.keras"
 }

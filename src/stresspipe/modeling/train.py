@@ -11,6 +11,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
+from sklearn.utils.class_weight import compute_class_weight
 
 from stresspipe.config import Config
 from stresspipe.modeling.features import LABEL_ORDER
@@ -43,6 +44,17 @@ def build_svm(cfg: Config) -> Pipeline:
     ])
 
 
+def resolve_class_weight(mlp_cfg: Config, y: np.ndarray) -> dict | None:
+    """Returns a {class_label: weight} dict for Keras' fit(class_weight=...), or None if
+    class weighting is off. Pulled out of KerasMLPClassifier.fit so it's unit-testable
+    without a real training run."""
+    if getattr(mlp_cfg, "class_weight", None) != "balanced":
+        return None
+    classes = np.unique(y)
+    weights = compute_class_weight("balanced", classes=classes, y=y)
+    return dict(zip(classes.tolist(), weights.tolist()))
+
+
 class KerasMLPClassifier:
     """Wraps a small Keras MLP behind an sklearn-like fit/predict/predict_proba interface
     so evaluate.py can treat all four candidates uniformly. The StandardScaler's fitted
@@ -55,9 +67,12 @@ class KerasMLPClassifier:
         self.model: tf.keras.Model | None = None
 
     def fit(self, X: np.ndarray, y: np.ndarray, X_val: np.ndarray | None = None,
-            y_val: np.ndarray | None = None) -> "KerasMLPClassifier":
+            y_val: np.ndarray | None = None, seed: int | None = None) -> "KerasMLPClassifier":
         mlp_cfg = self.cfg.modeling.mlp
-        tf.random.set_seed(self.cfg.modeling.seed)
+        seed = self.cfg.modeling.seed if seed is None else seed
+        tf.random.set_seed(seed)
+
+        class_weight = resolve_class_weight(mlp_cfg, y)
 
         mean = X.mean(axis=0)
         variance = X.var(axis=0)
@@ -89,7 +104,7 @@ class KerasMLPClassifier:
             # simplification acceptable here since it only affects *training duration*
             # (when to stop), not which rows the fold's actual held-out evaluation uses.
             n_val = max(1, int(0.15 * len(X)))
-            rng = np.random.RandomState(self.cfg.modeling.seed)
+            rng = np.random.RandomState(seed)
             val_idx = rng.choice(len(X), size=n_val, replace=False)
             mask = np.zeros(len(X), dtype=bool)
             mask[val_idx] = True
@@ -101,7 +116,8 @@ class KerasMLPClassifier:
             ))
 
         self.model.fit(X, y, validation_data=validation_data, epochs=mlp_cfg.epochs,
-                        batch_size=mlp_cfg.batch_size, callbacks=callbacks, verbose=0)
+                        batch_size=mlp_cfg.batch_size, callbacks=callbacks,
+                        class_weight=class_weight, verbose=0)
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
@@ -123,8 +139,12 @@ CANDIDATE_BUILDERS = {
 
 
 def train_candidate(name: str, X_train: np.ndarray, y_train: np.ndarray, cfg: Config,
-                     X_val: np.ndarray | None = None, y_val: np.ndarray | None = None):
-    """Builds and fits one candidate by name, returning (fitted_model, fit_seconds)."""
+                     X_val: np.ndarray | None = None, y_val: np.ndarray | None = None,
+                     seed: int | None = None):
+    """Builds and fits one candidate by name, returning (fitted_model, fit_seconds).
+    `seed` only affects the mlp candidate (weight init + internal split RNG); sklearn
+    candidates always use cfg.modeling.seed, since re-seeding them isn't part of the
+    seed-trial search in 11_train_final_model.py."""
     if name not in CANDIDATE_BUILDERS:
         raise ValueError(
             f"Unknown model candidate '{name}' -- must be one of {sorted(CANDIDATE_BUILDERS)}. "
@@ -133,7 +153,7 @@ def train_candidate(name: str, X_train: np.ndarray, y_train: np.ndarray, cfg: Co
     model = CANDIDATE_BUILDERS[name](cfg)
     start = time.perf_counter()
     if name == "mlp":
-        model.fit(X_train, y_train, X_val=X_val, y_val=y_val)
+        model.fit(X_train, y_train, X_val=X_val, y_val=y_val, seed=seed)
     else:
         model.fit(X_train, y_train)
     fit_seconds = time.perf_counter() - start

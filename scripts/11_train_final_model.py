@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import joblib
+import numpy as np
 
 from stresspipe.config import load_config
 from stresspipe.modeling.data import load_split, load_trust_flags, filter_trusted
@@ -56,9 +57,31 @@ def main():
 
     feature_cols = resolve_feature_cols(cfg)
     X_train, y_train, _ = get_feature_label_arrays(train_df, feature_cols)
+    chosen_seed = None
     if name == "mlp":
         X_val, y_val, _ = get_feature_label_arrays(val_df, feature_cols)
-        model, fit_seconds = train_candidate(name, X_train, y_train, cfg, X_val=X_val, y_val=y_val)
+        n_trials = getattr(cfg.modeling.mlp, "seed_trials", 1)
+        base_seed = cfg.modeling.seed
+        best = None
+        for trial in range(n_trials):
+            trial_seed = base_seed + trial
+            trial_model, trial_fit_seconds = train_candidate(
+                name, X_train, y_train, cfg, X_val=X_val, y_val=y_val, seed=trial_seed,
+            )
+            val_metrics = evaluate_fitted_model(trial_model, X_val, y_val)
+            # min-per-class recall, not just macro-F1, is the tie-breaker that actually
+            # matters here -- the bug this loop exists to fix was a model with decent
+            # macro-F1 but 0% recall on "High".
+            cm = np.array(val_metrics["confusion_matrix"])
+            per_class_recall = np.diag(cm) / cm.sum(axis=1).clip(min=1)
+            min_recall = float(per_class_recall.min())
+            print(f"  seed trial {trial} (seed={trial_seed}): val macro_f1="
+                  f"{val_metrics['macro_f1']:.3f}, val min_class_recall={min_recall:.3f}")
+            score = (min_recall, val_metrics["macro_f1"])
+            if best is None or score > best[0]:
+                best = (score, trial_seed, trial_model, trial_fit_seconds)
+        _, chosen_seed, model, fit_seconds = best
+        print(f"Chose seed={chosen_seed} (best val min-class-recall, tie-broken by macro-F1)")
     else:
         model, fit_seconds = train_candidate(name, X_train, y_train, cfg)
     print(f"Trained in {fit_seconds:.2f}s")
@@ -87,6 +110,7 @@ def main():
         train_subjects=sorted(train_df.subject_id.unique().tolist()),
         n_train_rows=len(train_df),
         trained_on_trusted_only=cfg.modeling.ablation.train_on_trusted_only,
+        mlp_chosen_seed=chosen_seed,
         held_out_test=dict(
             subjects=sorted(test_df.subject_id.unique().tolist()),
             accuracy=holdout["accuracy"], macro_f1=holdout["macro_f1"],
