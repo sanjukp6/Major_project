@@ -541,3 +541,73 @@ caveat from before still applies unchanged: 90%+ accuracy is not a realistic tar
 labels -- see the "Honest ceiling" note above for the full reasoning. The remaining
 largest lever is still the `pipeline.py` reprocessing decision (unchanged, not yet acted
 on, see above).
+
+## Peak-detector unfreeze attempt + EDA investigation (2026-08-02)
+
+Student asked to unfreeze the peak detector (frozen since 2026-07-24) and pursue further
+accuracy gains. Two things were investigated, both inconclusive/negative given available
+local data, documented here rather than silently dropped.
+
+**Duplicate bug found first**: `validation/rppg_validate.py`'s `validate_video()` has its
+own independent windowing/CHROM pass (not reusing `pipeline.py`'s `process_video_row`) and
+had the *exact same* dropna-before-CHROM bug fixed there previously -- meaning
+`subject_trust_flags.csv` was still being computed with the buggy logic even after the
+`pipeline.py` fix landed. Fixed identically (shared `MIN_VALID_FRAMES_FRAC` constant),
+regression-tested.
+
+**Testing the frame-drop fix against the actual flagged subjects**: this laptop has raw
+video (hence ground truth) for 7 subjects: the 6 locally-flagged ones (s8, s9, s14, s22,
+s28, s30) plus s11 (trusted, kept for an unrelated reason). Checked their actual face-
+tracking completeness first: 0-0.95% NaN frames across all of them -- meaning the
+frame-drop bug is **not their failure mode at all**. Confirmed empirically: rerunning
+validation with the interpolation fix left s14/s22/s28's numbers essentially bit-for-bit
+identical, and s8/s9/s30 changed by <0.3bpm. Their real problem remains the
+already-documented, different one (e.g. s8's suspected dicrotic-notch double-counting, s9's
+uniformly-elevated HR).
+
+**Adaptive peak-detector experiment**: replaced the fixed global-max-hr-derived
+`min_distance` in `detect_peaks` with one derived from each window's own dominant
+frequency (Welch PSD peak within the physiological band), the standard "adaptive
+refractory period" technique for suppressing spurious/dicrotic-notch peaks. Tested against
+all 7 locally-available subjects (the only ones with intact raw+ground-truth folders --
+entire subject folders are deleted per the retention policy, not just the video, so no
+broader local test is possible): overall MAE improved slightly (18.80->17.76bpm) and
+bad-window-fraction improved (0.714->0.619), with **s11 and s30 both newly crossing the
+trusted threshold** -- but s9 and s22 got *worse*, and s8/s14/s28 barely moved.
+**Not adopted**: this evidence comes from essentially one genuinely-trusted subject (s11)
+plus six already-known-bad ones -- nowhere near enough to safely certify a change to a
+detector shared by all 56 subjects' HRV features. The code for this experiment was not
+merged; recommended next step is the teammate re-running the identical comparison against
+her 26 subjects (she kept all raw video, trusted and flagged, giving an unbiased sample
+before deciding whether to unfreeze for real).
+
+**EDA (electrodermal activity) investigation**: UBFC-Phys provides EDA/skin-conductance
+ground truth at 4Hz per subject/task (`eda_signal_path`), discovered in the manifest since
+Phase 1's `datasets/ubfc_phys.py` but never read anywhere else in the codebase until now --
+a real, previously-unused asset. EDA is the standard gold-standard sympathetic-arousal
+signal in psychophysiology, more specific to "stress" than HR (which speech/movement in
+T2/T3 confounds). Cannot ever be a model input (camera-only deployment, no contact
+sensors) -- its only legitimate use is validating or constructing better labels.
+
+Built `physiological/eda_features.py` (`decompose_tonic_phasic`, `compute_eda_features`:
+SCR count, SCR amplitude sum, tonic mean/slope), fully unit-tested against synthetic
+signals with known burst counts. One real implementation finding along the way: the
+textbook Butterworth low-pass tonic/phasic split (~0.05Hz cutoff, a 20s period) produces
+spurious phasic peaks near window edges on a 60s window -- not enough cycles for
+`filtfilt` to settle. Switched to a per-window linear detrend instead (edge-robust,
+appropriate for this window length), verified against a clean synthetic signal with known
+burst timing.
+
+**Validation result, on the same 7 locally-available subjects**: neither SCR-count-delta
+nor SCR-amplitude-delta (each vs. their own T1 baseline) shows meaningfully better
+agreement with the current self-report labels than the earlier HR-direction check did --
+50-67% of subjects show the expected direction, similar to HR's 60%, not a clean
+validation win. Given n=6-7 is small, this isn't conclusive proof EDA can't help, but
+combined with the HR finding, it's suggestive of a real, well-documented psychophysiology
+phenomenon ("directional fractionation" -- self-report and objective physiological arousal
+correlate only weakly at the individual level even under good measurement) rather than a
+fixable measurement-quality problem specific to this project. **Not adopted as a labeling
+change** given the inconclusive small-sample evidence; the module itself is kept
+(tested, reusable) since a proper test needs the full 56-subject EDA data the teammate's
+laptop can provide (she has intact raw folders, hence EDA files, for all 26 of her
+subjects) -- a natural next experiment if pursued further.
