@@ -23,7 +23,7 @@
   "verification": {
     "all_match": true,
     "n_mismatches": 0,
-    "max_abs_prob_diff": 2.980232238769531e-07,
+    "max_abs_prob_diff": 1.4901161193847656e-07,
     "n_samples": 135
   }
 }

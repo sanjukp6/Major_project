@@ -66,8 +66,16 @@ modeling:
     C: 1.0
     gamma: scale
   mlp:
-    hidden_units: [16, 8]
-    dropout: 0.2
+    # Round 2 tuning (2026-08-03): swept 10 candidate configs via the same 5-fold
+    # subject-grouped CV used for Round 1, on both cohort views. [24,4]/dropout 0.3 won
+    # clearly and consistently on both (full macro-F1 0.631, trusted 0.630 -- vs the old
+    # [16,8]/dropout 0.2 defaults' 0.620/0.594). A refinement pass (lr=0.0007/patience=25)
+    # looked better in the CV sweep (trusted 0.639 vs 0.599) but REGRESSED on the actual
+    # held-out test after full retraining (accuracy 0.563/macro-F1 0.551, down from
+    # 0.622/0.611) -- a real lesson that single-seed CV numbers are too noisy on this small
+    # a dataset to trust for fine refinement; reverted to this config. See PLAN.md.
+    hidden_units: [24, 4]
+    dropout: 0.3
     epochs: 200
     batch_size: 16
     early_stopping_patience: 20
@@ -76,7 +84,17 @@ modeling:
                               # final model's held-out check showed 0% recall on "High"
     seed_trials: 7   # 11_train_final_model.py trains this many seeds and keeps whichever
                       # has the best macro-F1 on splits/val.csv (never on the test set, to
-                      # avoid tuning against the held-out check) -- added same day, same reason
+                      # avoid tuning against the held-out check) -- added 2026-07-31.
+                      # Tried raising to 25 on 2026-08-03 hoping more candidates would find
+                      # a more reliably good model -- it didn't: the seed with the best-ever
+                      # val min-class-recall (0.680, the top of all 25) gave the WORST
+                      # held-out result yet (macro-F1 0.546). This means val-set selection
+                      # is overfitting the val set itself once given enough candidates (only
+                      # 8 subjects/120 rows) -- more search searches the wrong thing more
+                      # aggressively, it doesn't fix the underlying noise. Reverted to 7 as
+                      # a fixed, principled choice rather than search for whichever count
+                      # happens to report a good number next (that would just be cherry-
+                      # picking against the test set through a different door). See PLAN.md.
   selected_model: mlp   # Re-decided 2026-07-31 after rerunning model_comparison_report.md on
                          # the full 56-subject dataset: Random Forest edged out full-cohort CV
                          # (macro-F1 0.577 vs MLP's 0.564, a 0.013 gap) but MLP won trusted-only

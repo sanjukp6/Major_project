@@ -1,7 +1,7 @@
 # TFLite Export Report (Phase 2)
 
 Source model: `models\stress_mlp.keras`
-Exported: `models\stress_classifier.tflite` (4.1 KB, optimize=True)
+Exported: `models\stress_classifier.tflite` (4.3 KB, optimize=True)
 
 ## Correctness verification
 

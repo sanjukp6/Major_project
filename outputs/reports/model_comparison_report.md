@@ -6,10 +6,10 @@
 
 | Model | Accuracy | Macro-F1 | Params | Training Time | Exportable |
 |---|---|---|---|---|---|
-| Logistic Regression | 0.602 | 0.579 | 36 | 0.03s | No |
-| Random Forest | 0.612 | 0.587 | 200 | 0.77s | No |
-| SVM (RBF) | 0.608 | 0.593 | 459 | 0.02s | No |
-| MLP | 0.614 | 0.607 | 355 | 36.38s | Yes |
+| Logistic Regression | 0.602 | 0.579 | 36 | 0.02s | No |
+| Random Forest | 0.612 | 0.587 | 200 | 0.43s | No |
+| SVM (RBF) | 0.608 | 0.593 | 459 | 0.01s | No |
+| MLP | 0.634 | 0.626 | 403 | 17.32s | Yes |
 | Dummy (majority class) | 0.380 | 0.183 | 0 | 0.00s | No |
 
 ### Per-fold subject/class breakdown
@@ -25,17 +25,17 @@
 **Logistic Regression**: [[249, 28, 3], [57, 172, 86], [32, 124, 79]]
 **Random Forest**: [[247, 25, 8], [37, 192, 86], [19, 147, 69]]
 **SVM (RBF)**: [[254, 23, 3], [38, 161, 116], [21, 124, 90]]
-**MLP**: [[254, 22, 4], [31, 146, 138], [15, 110, 110]]
+**MLP**: [[253, 19, 8], [35, 142, 138], [22, 82, 131]]
 **Dummy (majority class)**: [[0, 280, 0], [0, 315, 0], [0, 235, 0]]
 
 ## Trusted-only ablation (40 subjects; s14, s22, s28, s30, s32, s33, s35, s37, s40, s41, s48, s49, s52, s53, s8, s9 excluded)
 
 | Model | Accuracy | Macro-F1 | Params | Training Time | Exportable |
 |---|---|---|---|---|---|
-| Logistic Regression | 0.583 | 0.559 | 36 | 0.03s | No |
-| Random Forest | 0.569 | 0.538 | 200 | 0.71s | No |
-| SVM (RBF) | 0.600 | 0.579 | 335 | 0.02s | No |
-| MLP | 0.619 | 0.609 | 355 | 25.60s | Yes |
+| Logistic Regression | 0.583 | 0.559 | 36 | 0.01s | No |
+| Random Forest | 0.569 | 0.538 | 200 | 0.37s | No |
+| SVM (RBF) | 0.600 | 0.579 | 335 | 0.01s | No |
+| MLP | 0.614 | 0.599 | 403 | 11.65s | Yes |
 | Dummy (majority class) | 0.381 | 0.184 | 0 | 0.00s | No |
 
 ### Per-fold subject/class breakdown
@@ -51,12 +51,12 @@
 **Logistic Regression**: [[178, 21, 1], [59, 105, 61], [36, 68, 61]]
 **Random Forest**: [[183, 13, 4], [31, 115, 79], [16, 111, 38]]
 **SVM (RBF)**: [[184, 13, 3], [28, 116, 81], [13, 98, 54]]
-**MLP**: [[182, 13, 5], [26, 98, 101], [16, 64, 85]]
+**MLP**: [[187, 11, 2], [37, 89, 99], [18, 61, 86]]
 **Dummy (majority class)**: [[0, 200, 0], [0, 225, 0], [0, 165, 0]]
 
 ## Decision (informational -- confirm by hand before Round 2)
 
-Best macro-F1 on full-cohort CV: **MLP** (0.607)
-Best macro-F1 on trusted-only CV: **MLP** (0.609)
+Best macro-F1 on full-cohort CV: **MLP** (0.626)
+Best macro-F1 on trusted-only CV: **MLP** (0.599)
 
 Both cohort views agree on **MLP** as the neutral, metrics-first winner. Still confirm against the final `splits/test.csv` check (via `11_train_final_model.py`) before locking in `config.modeling.selected_model` -- one held-out check should not override CV alone, but a large disagreement is worth investigating.
