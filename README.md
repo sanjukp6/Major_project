@@ -204,13 +204,19 @@ investigation. Reverted `seed_trials` to a fixed, principled 7 and accepted the 
 result without further cherry-picking. Full writeup, including why this matters
 methodologically, in `PLAN.md`'s "Round 2" section.
 
-**Final result**: held-out test accuracy **0.652**, macro-F1 **0.648**, confusion matrix
-`[[35,6,4],[1,17,22],[1,13,36]]` — Relaxed 77.8% / Moderate 42.5% / High 72% recall.
-**Honestly characterized, not a single precise figure**: given the demonstrated run-to-run
-range, the true expected performance is better described as "mid-0.6s macro-F1, with real
-variance" than this one saved number — a genuine, disclosed limitation of neural-net
-evaluation at this dataset size (39 train / 8 val / 9 test subjects), not something more
-searching can fix.
+**Final result, saved model**: held-out test accuracy **0.652**, macro-F1 **0.648**,
+confusion matrix `[[35,6,4],[1,17,22],[1,13,36]]` — Relaxed 77.8% / Moderate 42.5% / High
+72% recall.
+
+**Honestly characterized, not a single precise figure**: 8 additional independent repeats
+of this exact same config (same hyperparameters, same `seed_trials=7` search) gave
+held-out macro-F1 of `[0.534, 0.620, 0.600, 0.661, 0.558, 0.566, 0.607, 0.611]`. Combined
+with the saved model's 0.648, that's **9 independent runs: mean macro-F1 0.601 (std
+0.040), range 0.534–0.661**. **The mean (~0.60) is the number to trust as expected
+real-world performance, not 0.648** — the saved model happened to land toward the good
+end of the distribution (~+1.2 std above the mean), a real result but not a typical one.
+A genuine, disclosed limitation of neural-net evaluation at this dataset size (39 train /
+8 val / 9 test subjects), not something more searching can fix.
 
 **Export status**: `models/stress_mlp.keras` and `model_card.json` reflect this Round 2
 result; `models/stress_classifier.tflite` / `stress_classifier_meta.json` and
@@ -228,8 +234,9 @@ commit — the contract any future Android integration must follow exactly),
 file + its metadata, pending re-export as noted above).
 
 **Known limitations, documented not hidden**: current real ceiling is pooled 5-fold CV
-macro-F1 ~0.63 (MLP, both cohort views), held-out mid-0.6s with real run-to-run variance —
-**not** the 90%+ some stress-classification demos report; those typically use binary
+macro-F1 ~0.63 (MLP, both cohort views), held-out ~0.60 mean across repeated final-model
+training with real run-to-run variance (std ~0.04) — **not** the 90%+ some
+stress-classification demos report; those typically use binary
 classification or contact-sensor ground truth, neither of which applies here. This is
 3-class classification from camera-derived (not contact-sensor) physiological proxies
 against self-report-derived (not clinically diagnosed) labels — an inherently noisy setup.

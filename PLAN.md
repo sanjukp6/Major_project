@@ -658,11 +658,22 @@ best result of the whole investigation, and importantly, one accepted on princip
 than chosen because it looked good.
 
 **Honest characterization, not a single precise number**: given the demonstrated
-run-to-run range (roughly macro-F1 0.55-0.65 for this exact config across repeated runs),
-the *true* expected performance of this model class is better described as "mid-0.6s
-macro-F1, with real variance" than as the single 0.648 figure now saved in
-`model_card.json`. This is a genuine, disclosed limitation of evaluating a small neural
-net on a dataset this size (39 train subjects, 8 val, 9 test) -- not something further
-hyperparameter or seed searching can fix, since the search process itself is subject to
-the same small-sample noise it's trying to optimize against. Documented here rather than
-presented as a clean, reproducible result.
+run-to-run range, the *true* expected performance of this model class is better described
+as a distribution than as the single 0.648 figure saved in `model_card.json`. Measured
+directly: 8 additional independent repeats of the identical final config (same
+hyperparameters, same `seed_trials=7` search, different seed ranges only to keep each
+repeat's internal search from overlapping the others) gave held-out macro-F1 of
+`[0.534, 0.620, 0.600, 0.661, 0.558, 0.566, 0.607, 0.611]`. Combined with the originally
+accepted 0.648, that's **9 independent runs: mean macro-F1 0.601, std 0.040, range
+0.534-0.661** (accuracy: mean 0.607, std 0.043, range 0.533-0.674). **This mean (~0.60),
+not 0.648, is the number to actually trust** as this model's expected real-world
+performance -- 0.648 happened to land toward the good end of the distribution (about
++1.2 std above the mean), which is a real, honestly-obtained result but not representative
+of what a typical retrain produces. The currently saved `models/stress_mlp.keras` is kept
+as-is (it was the result of the principled "accept whatever this run produces" process,
+not chosen by comparing many runs after the fact) but every report now quotes the
+9-run distribution alongside it, not the single number in isolation. This is a genuine,
+disclosed limitation of evaluating a small neural net on a dataset this size (39 train
+subjects, 8 val, 9 test) -- not something further hyperparameter or seed searching can
+fix, since the search process itself is subject to the same small-sample noise it's
+trying to optimize against.
