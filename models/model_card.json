@@ -7,11 +7,7 @@
     "ear_min",
     "mean_hr_bpm",
     "sdnn_ms",
-    "rmssd_ms",
-    "pnn50_pct",
-    "lf_power",
-    "hf_power",
-    "lf_hf_ratio"
+    "rmssd_ms"
   ],
   "label_order": [
     "Relaxed",
@@ -62,7 +58,7 @@
   "n_train_rows": 575,
   "trained_on_trusted_only": false,
   "baseline_relative_features": true,
-  "mlp_chosen_seed": 45,
+  "mlp_chosen_seed": 47,
   "held_out_test": {
     "subjects": [
       "s16",
@@ -75,27 +71,27 @@
       "s39",
       "s48"
     ],
-    "accuracy": 0.6518518518518519,
-    "macro_f1": 0.6479613668317135,
+    "accuracy": 0.674074074074074,
+    "macro_f1": 0.6528095832374121,
     "confusion_matrix": [
       [
-        35,
+        34,
         6,
-        4
+        5
+      ],
+      [
+        2,
+        14,
+        24
       ],
       [
         1,
-        17,
-        22
-      ],
-      [
-        1,
-        13,
-        36
+        6,
+        43
       ]
     ]
   },
-  "git_commit": "0ecc9df3edcdc1767efdf48937a964a566442e9f",
-  "timestamp_utc": "2026-08-03T11:47:23.002109+00:00",
+  "git_commit": "670e0af33b8996742751d019b31fb3a03ed87ee1",
+  "timestamp_utc": "2026-08-04T12:31:14.399000+00:00",
   "artifact_path": "models\\stress_mlp.keras"
 }

@@ -6,11 +6,7 @@
     "ear_min",
     "mean_hr_bpm",
     "sdnn_ms",
-    "rmssd_ms",
-    "pnn50_pct",
-    "lf_power",
-    "hf_power",
-    "lf_hf_ratio"
+    "rmssd_ms"
   ],
   "label_order": [
     "Relaxed",
@@ -23,7 +19,7 @@
   "verification": {
     "all_match": true,
     "n_mismatches": 0,
-    "max_abs_prob_diff": 2.384185791015625e-07,
+    "max_abs_prob_diff": 1.6391277313232422e-07,
     "n_samples": 135
   }
 }

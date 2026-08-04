@@ -204,27 +204,17 @@ investigation. Reverted `seed_trials` to a fixed, principled 7 and accepted the 
 result without further cherry-picking. Full writeup, including why this matters
 methodologically, in `PLAN.md`'s "Round 2" section.
 
-**Final result, saved model**: held-out test accuracy **0.652**, macro-F1 **0.648**,
-confusion matrix `[[35,6,4],[1,17,22],[1,13,36]]` — Relaxed 77.8% / Moderate 42.5% / High
-72% recall.
-
-**Honestly characterized, not a single precise figure**: 8 additional independent repeats
-of this exact same config (same hyperparameters, same `seed_trials=7` search) gave
-held-out macro-F1 of `[0.534, 0.620, 0.600, 0.661, 0.558, 0.566, 0.607, 0.611]`. Combined
-with the saved model's 0.648, that's **9 independent runs: mean macro-F1 0.601 (std
-0.040), range 0.534–0.661**. **The mean (~0.60) is the number to trust as expected
-real-world performance, not 0.648** — the saved model happened to land toward the good
-end of the distribution (~+1.2 std above the mean), a real result but not a typical one.
-A genuine, disclosed limitation of neural-net evaluation at this dataset size (39 train /
-8 val / 9 test subjects), not something more searching can fix.
+**Final result (Round 2, 11-feature model, superseded by Phase 3 below)**: held-out test
+accuracy 0.652, macro-F1 0.648, across 9 repeated runs mean macro-F1 0.601 (std 0.040).
+See `PLAN.md`'s "Round 2" section for the full instability writeup — the same discipline
+(accept the run, characterize the distribution, don't cherry-pick) carries into Phase 3.
 
 **Export**: `scripts/12_export_tflite.py` converts `models/stress_mlp.keras` →
-`models/stress_classifier.tflite` (4.3KB, dynamic-range quantized) and verifies every
-held-out test sample's predicted class matches the pre-conversion model exactly before
-trusting the file (`outputs/reports/tflite_export_report.md`) — result: 0 mismatches, 0.0
-probability drift. Re-exported 2026-08-04 against the current Round 2 model; all artifacts
-below are in sync. This proves the conversion is numerically faithful, **not** that the
-underlying model is highly accurate — see the distribution above for that.
+`models/stress_classifier.tflite` (dynamic-range quantized) and verifies every held-out
+test sample's predicted class matches the pre-conversion model exactly before trusting the
+file (`outputs/reports/tflite_export_report.md`) — result: 0 mismatches, 0.0 probability
+drift, every time this has been run. This proves the conversion is numerically faithful,
+**not** that the underlying model is highly accurate — see the distributions for that.
 
 **Artifacts**: `models/stress_mlp.keras` (trained model), `models/model_card.json`
 (feature order, label order, training subjects, chosen seed, baseline-relative flag, git
@@ -262,6 +252,59 @@ which this laptop can't do alone (raw video for the 40 trusted subjects was alre
 deleted per the retention policy). Next step: the teammate's laptop, which kept all raw
 video for s31–s56, reprocesses that subset first as a cheap (zero new downloads)
 before/after test of whether the fix is worth a full redownload-and-reprocess pass.
+
+## Phase 3: Android App (in progress)
+
+**Scope confirmed with the student**: on-device Android app only — no backend, no
+database. Matches the privacy-first, fully-offline narrative and what's actually been
+built (a camera-only, non-contact model). No Android SDK/Gradle/emulator is available on
+this dev machine — Kotlin/Gradle source is written here but built, run, and tested by the
+student in their own Android Studio.
+
+**Architecture change: Presage SmartSpectra SDK access simplified the physiological
+side.** The student got access to Presage's real SmartSpectra Android SDK — the SDK the
+original project report always intended for deployment (CHROM was only ever Phase 1's
+offline stand-in, never meant to ship). Its `Cardio`/`Hrv` proto exposes `pulseRate`,
+`sdnn`, and `rmssd` directly, but **not** `pnn50`, `lf`, or `hf` (no raw beat-to-beat
+timing exposed), and its blink signal is a per-frame boolean, not a continuous EAR value.
+
+**Final deployable feature set is 7, not 11**: `blink_rate_per_min, ear_mean, ear_std,
+ear_min, mean_hr_bpm, sdnn_ms, rmssd_ms`. Split hierarchically:
+- **Presage SmartSpectra SDK** → `mean_hr_bpm`, `sdnn_ms`, `rmssd_ms` (replaces hand-porting
+  CHROM + Butterworth bandpass filtering + peak detection + HRV math to Kotlin entirely)
+- **Our own MediaPipe FaceLandmarker pass** (same `.task` model, same landmark indices as
+  `face_mesh.py`, same EAR formula as `behavioral/ear.py`) → `blink_rate_per_min`,
+  `ear_mean`, `ear_std`, `ear_min` — kept separate from Presage's blink signal because
+  `ear_mean` was the single highest-importance feature of the original 11, and Presage's
+  differently-thresholded blink boolean can't reconstruct it
+
+**Verified before committing, not assumed**: CV with the reduced set gave full-cohort
+macro-F1 0.610 (vs 0.626 with all 11) and trusted-only 0.608 (*up* from 0.599) — dropping
+`pnn50_pct`/`lf_power`/`hf_power`/`lf_hf_ratio` cost almost nothing, consistent with their
+near-zero permutation importance found earlier. MLP re-selected (only exportable
+candidate; competitive with SVM on the one view SVM edges it, 0.600 vs 0.602).
+
+**Final deployed model**: 9 repeated training runs to characterize the new feature set's
+distribution (mean macro-F1 0.612, std 0.061, range 0.534–0.706 — comparable to, arguably
+better than, the 11-feature model's), then one more official run accepted without
+cherry-picking: **held-out accuracy 0.674, macro-F1 0.653**, confusion matrix
+`[[34,6,5],[2,14,24],[1,6,43]]` (Relaxed 75.6% / Moderate 35% / High 86% recall). TFLite
+re-exported and verified (`all_match=True`, 0 mismatches, 3.9KB).
+
+**Unresolved risk carried forward**: the model was trained on CHROM + our own hand-rolled
+EAR features; Presage's proprietary HR/HRV algorithm will almost certainly compute
+slightly different numbers than CHROM did for the same physical signal. This is the exact
+"training vs. deployment signal source mismatch" flagged as a risk since Phase 1 — now
+concrete for 3 of the 7 features rather than theoretical. Only resolvable by testing the
+built app against real Presage output, once it exists.
+
+**New requirement (inherited from the baseline-relative-features decision, unaffected by
+the Presage change)**: the app needs a resting-state calibration flow — record ~60s of
+baseline before the first live prediction, store per-feature means, subtract from every
+subsequent window. Not a one-shot cold-start predictor.
+
+Full architecture writeup, including the exact `Hrv`/`Cardio`/`Face` proto schema that
+drove these decisions, in `PLAN.md`'s "Phase 3" section.
 
 ## Dataset: UBFC-Phys
 

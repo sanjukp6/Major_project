@@ -6,10 +6,10 @@
 
 | Model | Accuracy | Macro-F1 | Params | Training Time | Exportable |
 |---|---|---|---|---|---|
-| Logistic Regression | 0.602 | 0.579 | 36 | 0.02s | No |
-| Random Forest | 0.612 | 0.587 | 200 | 0.43s | No |
-| SVM (RBF) | 0.608 | 0.593 | 459 | 0.01s | No |
-| MLP | 0.634 | 0.626 | 403 | 17.32s | Yes |
+| Logistic Regression | 0.606 | 0.579 | 24 | 0.02s | No |
+| Random Forest | 0.595 | 0.565 | 200 | 0.69s | No |
+| SVM (RBF) | 0.620 | 0.602 | 439 | 0.02s | No |
+| MLP | 0.608 | 0.600 | 307 | 31.29s | Yes |
 | Dummy (majority class) | 0.380 | 0.183 | 0 | 0.00s | No |
 
 ### Per-fold subject/class breakdown
@@ -22,20 +22,20 @@
 
 ### Confusion matrices (rows=true, cols=predicted, order Relaxed/Moderate/High)
 
-**Logistic Regression**: [[249, 28, 3], [57, 172, 86], [32, 124, 79]]
-**Random Forest**: [[247, 25, 8], [37, 192, 86], [19, 147, 69]]
-**SVM (RBF)**: [[254, 23, 3], [38, 161, 116], [21, 124, 90]]
-**MLP**: [[253, 19, 8], [35, 142, 138], [22, 82, 131]]
+**Logistic Regression**: [[249, 29, 2], [53, 180, 82], [33, 128, 74]]
+**Random Forest**: [[251, 20, 9], [31, 187, 97], [20, 159, 56]]
+**SVM (RBF)**: [[256, 18, 6], [34, 174, 107], [21, 129, 85]]
+**MLP**: [[253, 20, 7], [34, 115, 166], [21, 77, 137]]
 **Dummy (majority class)**: [[0, 280, 0], [0, 315, 0], [0, 235, 0]]
 
 ## Trusted-only ablation (40 subjects; s14, s22, s28, s30, s32, s33, s35, s37, s40, s41, s48, s49, s52, s53, s8, s9 excluded)
 
 | Model | Accuracy | Macro-F1 | Params | Training Time | Exportable |
 |---|---|---|---|---|---|
-| Logistic Regression | 0.583 | 0.559 | 36 | 0.01s | No |
-| Random Forest | 0.569 | 0.538 | 200 | 0.37s | No |
-| SVM (RBF) | 0.600 | 0.579 | 335 | 0.01s | No |
-| MLP | 0.614 | 0.599 | 403 | 11.65s | Yes |
+| Logistic Regression | 0.614 | 0.595 | 24 | 0.02s | No |
+| Random Forest | 0.580 | 0.554 | 200 | 0.61s | No |
+| SVM (RBF) | 0.588 | 0.570 | 313 | 0.01s | No |
+| MLP | 0.641 | 0.632 | 307 | 35.10s | Yes |
 | Dummy (majority class) | 0.381 | 0.184 | 0 | 0.00s | No |
 
 ### Per-fold subject/class breakdown
@@ -48,15 +48,17 @@
 
 ### Confusion matrices (rows=true, cols=predicted, order Relaxed/Moderate/High)
 
-**Logistic Regression**: [[178, 21, 1], [59, 105, 61], [36, 68, 61]]
-**Random Forest**: [[183, 13, 4], [31, 115, 79], [16, 111, 38]]
-**SVM (RBF)**: [[184, 13, 3], [28, 116, 81], [13, 98, 54]]
-**MLP**: [[187, 11, 2], [37, 89, 99], [18, 61, 86]]
+**Logistic Regression**: [[179, 20, 1], [47, 114, 64], [26, 70, 69]]
+**Random Forest**: [[181, 12, 7], [27, 117, 81], [14, 107, 44]]
+**SVM (RBF)**: [[187, 10, 3], [22, 106, 97], [11, 100, 54]]
+**MLP**: [[184, 12, 4], [27, 96, 102], [11, 56, 98]]
 **Dummy (majority class)**: [[0, 200, 0], [0, 225, 0], [0, 165, 0]]
 
 ## Decision (informational -- confirm by hand before Round 2)
 
-Best macro-F1 on full-cohort CV: **MLP** (0.626)
-Best macro-F1 on trusted-only CV: **MLP** (0.599)
+Best macro-F1 on full-cohort CV: **SVM (RBF)** (0.602)
+Best macro-F1 on trusted-only CV: **MLP** (0.632)
 
-Both cohort views agree on **MLP** as the neutral, metrics-first winner. Still confirm against the final `splits/test.csv` check (via `11_train_final_model.py`) before locking in `config.modeling.selected_model` -- one held-out check should not override CV alone, but a large disagreement is worth investigating.
+The two cohort views disagree on the winner -- this itself is useful information (sensitivity to the 16 flagged subjects). Do not silently pick one; read the full tables above and the per-fold breakdown before deciding, and note the reasoning in `config.yaml`'s `modeling.selected_model` comment.
+
+**Note**: SVM (RBF) is not natively TFLite-exportable. See PLAN.md's "Deployability" section for the two options (accuracy-comparable MLP retrain, or ONNX-based conversion) before proceeding to export.

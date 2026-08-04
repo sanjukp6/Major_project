@@ -39,8 +39,17 @@ split:
 
 modeling:
   seed: 42
-  features: null   # null = use MODEL_FEATURES default from modeling/features.py; override
-                    # here with an explicit list to rerun an ablation without a code change
+  features: ["blink_rate_per_min", "ear_mean", "ear_std", "ear_min",
+             "mean_hr_bpm", "sdnn_ms", "rmssd_ms"]
+    # Set 2026-08-04 for the Android app's real deployment contract: Presage SDK's
+    # CardioMetrics/Hrv proto only exposes pulseRate, sdnn, and rmssd (no pnn50, no lf/hf --
+    # it doesn't expose raw beat-to-beat timing needed to derive them), and its blink
+    # signal is a per-frame boolean, not continuous EAR -- so ear_mean/std/min still come
+    # from our own MediaPipe FaceLandmarker pass (same indices as face_mesh.py) rather than
+    # Presage. Verified via CV: dropping pnn50_pct/lf_power/hf_power/lf_hf_ratio costs only
+    # ~0.016 macro-F1 on full-cohort and actually gains ~0.009 on trusted-only vs the full
+    # 11-feature set -- an acceptable trade for not having to port CHROM/bandpass-filter/
+    # peak-detection to Kotlin at all. See PLAN.md's "Deployable feature set" section.
   baseline_relative_features: true   # added 2026-08-02: re-expresses each feature as a
     # delta from the subject's own T1 (resting) mean instead of an absolute value --
     # verified empirically to improve all 4 Round 1 candidates on both cohort views

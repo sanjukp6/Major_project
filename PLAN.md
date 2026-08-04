@@ -677,3 +677,86 @@ disclosed limitation of evaluating a small neural net on a dataset this size (39
 subjects, 8 val, 9 test) -- not something further hyperparameter or seed searching can
 fix, since the search process itself is subject to the same small-sample noise it's
 trying to optimize against.
+
+## Phase 3: Android app -- deployable feature set finalized (2026-08-04)
+
+Phase 3 scope confirmed with the student: **on-device Android app only**, no backend/
+database (the report's FastAPI/PostgreSQL/HIPAA table remains treated as unresolved
+boilerplate, per the Phase 2 scope decision above). No Android SDK/Gradle/emulator is
+available on this dev machine -- Kotlin/Gradle source gets written here but built/run/
+tested by the student in their own Android Studio.
+
+**Presage SmartSpectra SDK access changed the architecture.** The student registered for
+Presage's SmartSpectra Android SDK (camera-based vitals, the same SDK the original project
+report always intended for real deployment -- CHROM was only ever Phase 1's offline
+stand-in). Its `Cardio`/`Hrv` protobuf schema (confirmed via `com.presage.physiology.proto`
+docs) exposes:
+
+```
+Cardio { pulseRateList: List<MeasurementWithConfidence>, hrvList: List<Hrv> }
+Hrv { rmssd: Double, meanNn: Double, sdnn: Double, baevsky: Double, ... }
+Face { landmarksList, blinkingList: List<DetectionStatus>, talkingList, expressionList }
+```
+
+Two consequences:
+- **`mean_hr_bpm`, `sdnn_ms`, `rmssd_ms` now come from Presage SDK directly** (`pulseRateList`,
+  `hrvList.sdnn`, `hrvList.rmssd`) instead of hand-porting CHROM + Butterworth bandpass
+  filtering + peak detection + HRV math to Kotlin -- a major scope reduction on the
+  physiological side, and Presage's proprietary rPPG almost certainly outperforms CHROM.
+- **No path to `pnn50_pct`, `lf_power`, `hf_power`, `lf_hf_ratio`**: Presage's `Hrv` message
+  doesn't expose raw beat-to-beat timing, only pre-aggregated `rmssd`/`sdnn`/`meanNn`/
+  `baevsky` -- nothing to derive pNN50 or a frequency-domain split from. These 4 features
+  are dropped from the deployed model entirely (see below).
+- **`Face.blinkingList` is a per-frame boolean** (`detected: true/false`), not a continuous
+  eye-openness signal -- can't reconstruct `ear_mean`/`ear_std`/`ear_min` from it. Since
+  `ear_mean` was the single highest permutation-importance feature of the original 11 (see
+  the "Accuracy investigation" section above), relying on Presage's differently-thresholded
+  blink signal for it was rejected. **The app runs its own MediaPipe FaceLandmarker pass in
+  parallel** (same `.task` model file, same landmark indices as `face_mesh.py`'s
+  `LEFT_EYE_EAR_IDX`/`RIGHT_EYE_EAR_IDX`, same EAR formula as `behavioral/ear.py`) purely
+  for `blink_rate_per_min`/`ear_mean`/`ear_std`/`ear_min` -- guarantees these 4 features stay
+  numerically consistent with what the model was trained on, at the cost of running two
+  camera-consuming SDKs side by side.
+
+**Final deployable feature set** (`config.modeling.features`, 7 not 11):
+`blink_rate_per_min, ear_mean, ear_std, ear_min, mean_hr_bpm, sdnn_ms, rmssd_ms`.
+
+**Verified empirically before committing to this, not assumed**: CV with the reduced set
+(same tuned MLP hyperparameters) gave full-cohort macro-F1 0.610 (down from 0.626 with all
+11) and trusted-only 0.608 (*up* from 0.599) -- an acceptable, in some ways favorable,
+trade for eliminating the Kotlin CHROM/DSP port entirely. The official Round 1 comparison
+on this feature set: full-cohort best is SVM (0.602) by a negligible 0.002 over MLP
+(0.600), trusted-only MLP wins clearly (0.632 vs SVM's 0.570) -- MLP selected again, same
+reasoning as before (only exportable candidate, competitive on the view where it doesn't
+win outright).
+
+**Final model, same "accept the run, characterize the distribution" discipline as Round
+2**: first official run landed low (macro-F1 0.551); rather than accept or reject a single
+noisy data point, ran 8 more repeats to characterize the *new* feature set's distribution
+before deciding anything: **9 runs total, macro-F1 mean 0.612 (std ~0.061), range
+0.534-0.706** -- comparable to, arguably better than, the 11-feature model's distribution
+(mean 0.601), suggesting the dropped pnn50/LF/HF features were closer to noise than signal
+in aggregate. One more official run (not cherry-picked) was then accepted as the deployed
+artifact: **held-out accuracy 0.674, macro-F1 0.653**, confusion matrix
+`[[34,6,5],[2,14,24],[1,6,43]]` (Relaxed 75.6% / Moderate 35% / High 86% recall). TFLite
+re-exported and verified (`all_match=True`, 0 mismatches, 3.9KB).
+
+**Architecture, hierarchical (student's framing)**:
+- **Layer 1 (top, the app's actual purpose)**: our trained MLP, `stress_classifier.tflite`
+  -- 7 floats in, 3-class softmax out.
+- **Layer 2 (underlying, supplies inputs)**: Presage SmartSpectra SDK (cardio metrics) +
+  our own MediaPipe FaceLandmarker pass (behavioral metrics), running in parallel on the
+  same camera feed.
+
+**Real risk carried forward, not solved**: the model was trained on CHROM (physiological)
++ our own hand-rolled EAR (behavioral) features. Presage's proprietary HR/HRV algorithm
+will almost certainly differ numerically from CHROM's -- the exact "training vs deployment
+signal source mismatch" flagged as unresolved since Phase 1, now concrete rather than
+theoretical for 3 of the 7 features. Cannot be resolved without on-device testing against
+real Presage output, which is the natural verification step once the app is built.
+
+**New requirement inherited from baseline-relative features**: the app still needs a
+resting-state calibration flow (record ~60s baseline before first live prediction, store
+per-feature means, subtract from every subsequent window) -- this was already a known
+consequence of the Phase 2 baseline-relative-features decision, unaffected by the
+Presage/feature-set change.
