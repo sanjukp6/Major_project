@@ -218,20 +218,19 @@ end of the distribution (~+1.2 std above the mean), a real result but not a typi
 A genuine, disclosed limitation of neural-net evaluation at this dataset size (39 train /
 8 val / 9 test subjects), not something more searching can fix.
 
-**Export status**: `models/stress_mlp.keras` and `model_card.json` reflect this Round 2
-result; `models/stress_classifier.tflite` / `stress_classifier_meta.json` and
-`tflite_export_report.md` have **not** been regenerated yet against it (still reflect the
-pre-Round-2 model) — re-run `scripts/12_export_tflite.py` before treating the `.tflite`
-file as current. It converts `models/stress_mlp.keras` → `models/stress_classifier.tflite`
-(dynamic-range quantized) and verifies every held-out sample's predicted class matches the
-pre-conversion model exactly before trusting the file — proves the conversion is
-numerically faithful, **not** that the underlying model is highly accurate.
+**Export**: `scripts/12_export_tflite.py` converts `models/stress_mlp.keras` →
+`models/stress_classifier.tflite` (4.3KB, dynamic-range quantized) and verifies every
+held-out test sample's predicted class matches the pre-conversion model exactly before
+trusting the file (`outputs/reports/tflite_export_report.md`) — result: 0 mismatches, 0.0
+probability drift. Re-exported 2026-08-04 against the current Round 2 model; all artifacts
+below are in sync. This proves the conversion is numerically faithful, **not** that the
+underlying model is highly accurate — see the distribution above for that.
 
 **Artifacts**: `models/stress_mlp.keras` (trained model), `models/model_card.json`
 (feature order, label order, training subjects, chosen seed, baseline-relative flag, git
 commit — the contract any future Android integration must follow exactly),
 `models/stress_classifier.tflite` + `models/stress_classifier_meta.json` (the deployable
-file + its metadata, pending re-export as noted above).
+file + its metadata).
 
 **Known limitations, documented not hidden**: current real ceiling is pooled 5-fold CV
 macro-F1 ~0.63 (MLP, both cohort views), held-out ~0.60 mean across repeated final-model
