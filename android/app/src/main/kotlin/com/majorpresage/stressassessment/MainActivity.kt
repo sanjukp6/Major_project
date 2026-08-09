@@ -37,12 +37,21 @@ import kotlinx.coroutines.launch
 
 /**
  * Extends Presage's SmartSpectra quickstart demo with our own stress classifier:
- * Presage supplies mean_hr_bpm/sdnn_ms/rmssd_ms (Layer 2, cardio), our TFLite model
- * (Layer 1, models/stress_classifier.tflite) turns a calibrated feature window into a
- * Relaxed/Moderate/High prediction. See PLAN.md's "Phase 3" section for the full
- * architecture and why blink/EAR features are still placeholders here (Milestone 3,
- * blocked on confirming Presage's Face.landmarksList index scheme -- see that section's
- * note before implementing real EAR extraction, to avoid guessing at undocumented indices).
+ * Presage supplies mean_hr_bpm/sdnn_ms/rmssd_ms (Layer 2, cardio) AND the raw face
+ * landmarks we compute blink/EAR features from ourselves (Layer 2, behavioral) --
+ * our TFLite model (Layer 1, models/stress_classifier.tflite) turns a calibrated
+ * feature window into a Relaxed/Moderate/High prediction. See PLAN.md's "Phase 3"
+ * section for the full architecture.
+ *
+ * Milestone 3 (real blink/EAR features) resolved by inspecting Presage's own public
+ * docs/source (github.com/Presage-Security/SmartSpectra, android/docs/metrics.md +
+ * docs/data-types.md + docs/model-cards-and-limitations.md), not by guessing:
+ * `Face.landmarksList` -> `Landmarks.valueList: List<Point2dFloat>` (named x/y fields,
+ * NOT a flat float list as originally suspected), 478 points in pixel coordinates using
+ * the same numbering as MediaPipe's face mesh (confirmed by Presage's own model card,
+ * which links the identical MediaPipe landmark reference image our Python training
+ * pipeline's face_mesh.py already uses) -- so FaceEarExtractor's existing landmark
+ * indices apply directly with no remapping.
  */
 class MainActivity : ComponentActivity() {
     private companion object {
@@ -64,8 +73,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var stressClassifier: StressClassifier
     private lateinit var calibrationSession: CalibrationSession
     private lateinit var cardioAccumulator: PresageCardioAccumulator
+    private val faceEarAccumulator = FaceEarExtractor.BehavioralWindowAccumulator()
     private lateinit var pipelineController: StressPipelineController
     private lateinit var stressLevelLabel: TextView
+    private var latestLandmarksTimestamp: Long = Long.MIN_VALUE
     // --- end our additions ---
 
     private lateinit var heartRateLabel: TextView
@@ -102,7 +113,12 @@ class MainActivity : ComponentActivity() {
         sdk.config.requestedMetrics =
             SmartSpectraConfig.breathingMetrics +
                     SmartSpectraConfig.cardioMetrics +
-                    listOf(MetricType.EXPRESSIONS)
+                    // FACE_LANDMARKS added for Milestone 3 -- without explicitly requesting
+                    // it, metrics.face.landmarksList stays empty (same "empty unless
+                    // requested" rule the SDK docs describe for cardio fields). We do NOT
+                    // request BLINKING: we compute blinks ourselves from EAR, matching the
+                    // Python training pipeline exactly (see FaceEarExtractor's class doc).
+                    listOf(MetricType.EXPRESSIONS, MetricType.FACE_LANDMARKS)
 
         // --- Our additions ---
         stressClassifier = StressClassifier(this)
@@ -110,6 +126,7 @@ class MainActivity : ComponentActivity() {
         cardioAccumulator = PresageCardioAccumulator()
         pipelineController = StressPipelineController(
             cardioAccumulator = cardioAccumulator,
+            faceEarAccumulator = faceEarAccumulator,
             calibrationSession = calibrationSession,
             stressClassifier = stressClassifier,
             onCalibrationProgress = { elapsed, total ->
@@ -205,12 +222,44 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (metrics.hasFace()) {
-                val expression = metrics.face.expressionList.lastOrNull() ?: return@observe
-                val topScore = expression.scoresList
-                    .filter { it.confidence > 0f }
-                    .maxByOrNull { it.confidence } ?: return@observe
-                val expressionName = topScore.type.expressionName() ?: return@observe
-                expressionLabel.text = "%-8.8s %3d%%".format(expressionName, topScore.confidence.roundToInt())
+                val expression = metrics.face.expressionList.lastOrNull()
+                if (expression != null) {
+                    val topScore = expression.scoresList
+                        .filter { it.confidence > 0f }
+                        .maxByOrNull { it.confidence }
+                    val expressionName = topScore?.type?.expressionName()
+                    if (expressionName != null) {
+                        expressionLabel.text = "%-8.8s %3d%%".format(expressionName, topScore.confidence.roundToInt())
+                    }
+                }
+
+                // Milestone 3 (our addition): feed every NEW landmark sample into our own
+                // EAR/blink accumulator. Iterate the full list (not just lastOrNull()) and
+                // track timestamps the same way chest/abdomen/pressure traces already do
+                // above -- landmarks are a frame-driven trace (~30Hz per Presage's docs),
+                // so relying on LiveData's latest-only delivery would silently drop frames
+                // and corrupt short (~0.1s) blink-duration detection.
+                metrics.face.landmarksList.forEach { sample ->
+                    if (sample.timestamp > latestLandmarksTimestamp) {
+                        latestLandmarksTimestamp = sample.timestamp
+                        val points = sample.valueList
+                        val maxIdxNeeded = maxOf(
+                            FaceEarExtractor.RIGHT_EYE_EAR_IDX.max(),
+                            FaceEarExtractor.LEFT_EYE_EAR_IDX.max(),
+                        )
+                        val earAvg = if (points.size > maxIdxNeeded) {
+                            fun eyePoints(idx: IntArray) = idx.map { i ->
+                                FaceEarExtractor.Point(points[i].x, points[i].y)
+                            }
+                            val earRight = FaceEarExtractor.eyeAspectRatio(eyePoints(FaceEarExtractor.RIGHT_EYE_EAR_IDX))
+                            val earLeft = FaceEarExtractor.eyeAspectRatio(eyePoints(FaceEarExtractor.LEFT_EYE_EAR_IDX))
+                            (earLeft + earRight) / 2f
+                        } else {
+                            null // fewer points than expected this sample -- treat like "no face" (breaks a blink run)
+                        }
+                        faceEarAccumulator.addFrame(earAvg)
+                    }
+                }
             }
         }
     }
