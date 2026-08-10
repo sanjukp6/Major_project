@@ -2,6 +2,8 @@ package com.majorpresage.stressassessment
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import java.util.Locale
 
 /**
  * Orchestrates the calibration -> live-prediction lifecycle on a 30s stride (matching
@@ -34,6 +36,18 @@ class StressPipelineController(
         // blink counts look off, measure real inter-sample timestamps instead of assuming
         // this constant.
         const val FACE_SAMPLE_FPS_HZ = 30f
+
+        // Nothing in this app persists output anywhere (no file, no DB) -- this is the
+        // only record of what the pipeline actually computed each window. Filter Logcat
+        // on this tag to watch values live, e.g. during a manual blink/squint test.
+        const val TAG = "StressPipeline"
+
+        fun formatFeatures(f: FloatArray): String =
+            String.format(
+                Locale.ROOT,
+                "blink=%.2f earMean=%.4f earStd=%.4f earMin=%.4f hr=%.1f sdnn=%.1f rmssd=%.1f",
+                f[0], f[1], f[2], f[3], f[4], f[5], f[6],
+            )
     }
 
     private enum class State { IDLE, CALIBRATING, LIVE }
@@ -94,9 +108,12 @@ class StressPipelineController(
         cardioAccumulator.startNewWindow()
         faceEarAccumulator.reset()
         if (features == null) {
-            onWindowSkipped("No cardio/face signal yet during calibration -- keep face in frame")
+            val reason = "No cardio/face signal yet during calibration -- keep face in frame"
+            Log.w(TAG, "calibration window skipped: $reason")
+            onWindowSkipped(reason)
             return
         }
+        Log.d(TAG, "calibration sample #${calibrationSession.sampleCount + 1}: ${formatFeatures(features)}")
         calibrationSession.addSample(features)
     }
 
@@ -104,11 +121,14 @@ class StressPipelineController(
         if (calibrationSession.sampleCount == 0) {
             // No usable samples across the whole calibration period -- stay in
             // CALIBRATING rather than lock in a bogus all-zero baseline.
-            onWindowSkipped("Calibration found no usable signal -- retrying")
+            val reason = "Calibration found no usable signal -- retrying"
+            Log.w(TAG, reason)
+            onWindowSkipped(reason)
             calibrationStartMs = System.currentTimeMillis()
             return
         }
-        calibrationSession.finishCalibration()
+        val baseline = calibrationSession.finishCalibration()
+        Log.i(TAG, "calibration complete (${calibrationSession.sampleCount} samples): baseline=${formatFeatures(baseline)}")
         state = State.LIVE
         onCalibrationComplete()
     }
@@ -118,11 +138,19 @@ class StressPipelineController(
         cardioAccumulator.startNewWindow()
         faceEarAccumulator.reset()
         if (raw == null) {
-            onWindowSkipped("No cardio/face signal this window -- keep face in frame")
+            val reason = "No cardio/face signal this window -- keep face in frame"
+            Log.w(TAG, "live window skipped: $reason")
+            onWindowSkipped(reason)
             return
         }
         val relative = calibrationSession.toRelative(raw)
         val prediction = stressClassifier.predict(relative)
+        Log.i(
+            TAG,
+            "raw=[${formatFeatures(raw)}] relative=[${formatFeatures(relative)}] " +
+                "-> ${prediction.level} (${(prediction.confidence * 100).toInt()}%) " +
+                "probs=${prediction.probabilities.joinToString(",") { String.format(Locale.ROOT, "%.3f", it) }}",
+        )
         onPrediction(prediction)
     }
 }
