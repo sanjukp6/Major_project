@@ -109,7 +109,7 @@ class HomeActivity : ComponentActivity() {
         }
 
         content.addView(TextView(this).apply {
-            text = "Stress Assessment"
+            text = "CalmSense"
             setTextColor(Theme.TEXT_PRIMARY)
             textSize = 26f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -118,7 +118,7 @@ class HomeActivity : ComponentActivity() {
         ).apply { bottomMargin = dp(4) })
 
         content.addView(TextView(this).apply {
-            text = "Camera-based, on-device -- no data leaves your phone"
+            text = "Camera-based stress assessment, on-device -- no data leaves your phone"
             setTextColor(Theme.TEXT_MUTED)
             textSize = 13f
         }, LinearLayout.LayoutParams(
