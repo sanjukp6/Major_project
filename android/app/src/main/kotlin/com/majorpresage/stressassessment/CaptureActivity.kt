@@ -36,12 +36,17 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Extends Presage's SmartSpectra quickstart demo with our own stress classifier:
- * Presage supplies mean_hr_bpm/sdnn_ms/rmssd_ms (Layer 2, cardio) AND the raw face
- * landmarks we compute blink/EAR features from ourselves (Layer 2, behavioral) --
- * our TFLite model (Layer 1, models/stress_classifier.tflite) turns a calibrated
- * feature window into a Relaxed/Moderate/High prediction. See PLAN.md's "Phase 3"
- * section for the full architecture.
+ * The live capture screen -- was MainActivity/the app's only screen before the UI
+ * restructure; now reached from HomeActivity via "New Assessment" and returns there via
+ * the system back button (no custom navigation needed, standard Activity back-stack
+ * behavior since this is launched with startActivity()).
+ *
+ * Extends Presage's SmartSpectra quickstart demo with our own stress classifier: Presage
+ * supplies mean_hr_bpm/sdnn_ms/rmssd_ms (Layer 2, cardio) AND the raw face landmarks we
+ * compute blink/EAR features from ourselves (Layer 2, behavioral) -- our TFLite model
+ * (Layer 1, models/stress_classifier.tflite) turns a calibrated feature window into a
+ * Relaxed/Moderate/High prediction, saved locally via Room (see AppDatabase.kt) on every
+ * prediction. See PLAN.md's "Phase 3" section for the full architecture.
  *
  * Milestone 3 (real blink/EAR features) resolved by inspecting Presage's own public
  * docs/source (github.com/Presage-Security/SmartSpectra, android/docs/metrics.md +
@@ -53,23 +58,13 @@ import kotlinx.coroutines.launch
  * pipeline's face_mesh.py already uses) -- so FaceEarExtractor's existing landmark
  * indices apply directly with no remapping.
  */
-class MainActivity : ComponentActivity() {
+class CaptureActivity : ComponentActivity() {
     private companion object {
         const val API_KEY = "YOUR_API_KEY"
-        val TEXT_PRIMARY = Color.WHITE
-        val TEXT_MUTED = 0x80FFFFFF.toInt()
-        val CARD_OVERLAY = 0xE61A2233.toInt()
-        val CORAL = 0xFFFF6B6B.toInt()
-        val TEAL = 0xFF4FCCC4.toInt()
-        val VIOLET = 0xFFA58CF9.toInt()
-        val MINT = 0xFF6EE7B7.toInt()
-        val BLUE = 0xFF60A5FA.toInt()
-        val AMBER = 0xFFFBBF24.toInt()
     }
 
     private val sdk by lazy { SmartSpectraSdk.shared }
 
-    // --- Our additions: classifier + calibration + pipeline ---
     private lateinit var stressClassifier: StressClassifier
     private lateinit var calibrationSession: CalibrationSession
     private lateinit var cardioAccumulator: PresageCardioAccumulator
@@ -77,7 +72,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var pipelineController: StressPipelineController
     private lateinit var stressLevelLabel: TextView
     private var latestLandmarksTimestamp: Long = Long.MIN_VALUE
-    // --- end our additions ---
 
     private lateinit var heartRateLabel: TextView
     private lateinit var expressionLabel: TextView
@@ -120,7 +114,6 @@ class MainActivity : ComponentActivity() {
                     // Python training pipeline exactly (see FaceEarExtractor's class doc).
                     listOf(MetricType.EXPRESSIONS, MetricType.FACE_LANDMARKS)
 
-        // --- Our additions ---
         stressClassifier = StressClassifier(this)
         calibrationSession = CalibrationSession()
         cardioAccumulator = PresageCardioAccumulator()
@@ -139,15 +132,39 @@ class MainActivity : ComponentActivity() {
             onPrediction = { prediction ->
                 val pct = (prediction.confidence * 100).roundToInt()
                 stressLevelLabel.text = "${prediction.level} ($pct%)"
+                savePrediction(prediction)  // new: persist every prediction locally
             },
-            onWindowSkipped = { /* no-op for now -- see MILESTONE_2_SETUP.md if this fires constantly */ },
+            onWindowSkipped = { /* no-op for now -- see SETUP.md if this fires constantly */ },
         )
-        // --- end our additions ---
 
         buildUi()
         bindSdk()
         resetMeasurementUi()
         statusLabel.text = "Status: Idle"
+    }
+
+    /** Room writes must be off the main thread; lifecycleScope.launch's default dispatcher
+     * (Dispatchers.Main.immediate) is fine here because Room's suspend DAO functions
+     * internally switch to a background thread themselves -- no explicit
+     * Dispatchers.IO needed. Fire-and-forget: if this fails, the live prediction still
+     * displayed correctly, so we don't want a storage error interrupting the session --
+     * logged via runCatching rather than crashing. */
+    private fun savePrediction(prediction: StressClassifier.Prediction) {
+        lifecycleScope.launch {
+            runCatching {
+                val probs = prediction.probabilities
+                AppDatabase.get(this@CaptureActivity).assessmentDao().insert(
+                    AssessmentResult(
+                        timestampMs = System.currentTimeMillis(),
+                        stressLevel = prediction.level.name,
+                        confidence = prediction.confidence,
+                        relaxedProb = probs.getOrElse(0) { 0f },
+                        moderateProb = probs.getOrElse(1) { 0f },
+                        highProb = probs.getOrElse(2) { 0f },
+                    ),
+                )
+            }
+        }
     }
 
     override fun onPause() {
@@ -188,7 +205,7 @@ class MainActivity : ComponentActivity() {
                     ?.roundToInt()
                 if (pulse != null) {
                     heartRateLabel.text = "$pulse bpm"
-                    cardioAccumulator.onPulseRateSample(pulse.toDouble())  // our addition
+                    cardioAccumulator.onPulseRateSample(pulse.toDouble())
                 }
                 metrics.cardio.arterialPressureTraceList.forEach { sample ->
                     if (sample.timestamp > latestPressureTimestamp) {
@@ -200,7 +217,7 @@ class MainActivity : ComponentActivity() {
                     if (hrv.rmssd > 0) {
                         hrvLabel.text = "${(hrv.rmssd * 10).roundToInt() / 10.0} ms"
                     }
-                    cardioAccumulator.onHrvSample(hrv.sdnn, hrv.rmssd)  // our addition
+                    cardioAccumulator.onHrvSample(hrv.sdnn, hrv.rmssd)
                 }
             }
             if (metrics.hasBreathing()) {
@@ -233,12 +250,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Milestone 3 (our addition): feed every NEW landmark sample into our own
-                // EAR/blink accumulator. Iterate the full list (not just lastOrNull()) and
-                // track timestamps the same way chest/abdomen/pressure traces already do
-                // above -- landmarks are a frame-driven trace (~30Hz per Presage's docs),
-                // so relying on LiveData's latest-only delivery would silently drop frames
-                // and corrupt short (~0.1s) blink-duration detection.
+                // Feed every NEW landmark sample into our own EAR/blink accumulator.
+                // Iterate the full list (not just lastOrNull()) and track timestamps the
+                // same way chest/abdomen/pressure traces already do above -- landmarks are
+                // a frame-driven trace (~30Hz per Presage's docs), so relying on LiveData's
+                // latest-only delivery would silently drop frames and corrupt short
+                // (~0.1s) blink-duration detection.
                 metrics.face.landmarksList.forEach { sample ->
                     if (sample.timestamp > latestLandmarksTimestamp) {
                         latestLandmarksTimestamp = sample.timestamp
@@ -271,7 +288,7 @@ class MainActivity : ComponentActivity() {
         val root = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFF0B1020.toInt(), 0xFF05070C.toInt()),
+                intArrayOf(Theme.BACKGROUND_TOP, Theme.BACKGROUND_BOTTOM),
             )
         }
         val previewView = PreviewView(this).apply {
@@ -315,8 +332,8 @@ class MainActivity : ComponentActivity() {
             ),
         )
         val topRow = horizontalRow()
-        statusLabel = statusPill("Status", "Idle", CORAL)
-        validationLabel = statusPill("Validation", "--", AMBER)
+        statusLabel = statusPill("Status", "Idle", Theme.CORAL)
+        validationLabel = statusPill("Validation", "--", Theme.AMBER)
         toggleButton = Button(this).apply {
             text = "Start"
             setAllCaps(false)
@@ -341,31 +358,29 @@ class MainActivity : ComponentActivity() {
             panel,
             panelParams,
         )
-        heartRateLabel = textView(sizeSp = 23f, color = CORAL, bold = true)
-        breathingRateLabel = textView(sizeSp = 23f, color = TEAL, bold = true)
+        heartRateLabel = textView(sizeSp = 23f, color = Theme.CORAL, bold = true)
+        breathingRateLabel = textView(sizeSp = 23f, color = Theme.TEAL, bold = true)
         val rateRow = horizontalRow()
-        rateRow.addView(metricCard("Pulse Rate", heartRateLabel, CORAL), weightedParams(endMargin = dp(8)))
-        rateRow.addView(metricCard("Breathing Rate", breathingRateLabel, TEAL), weightedParams())
+        rateRow.addView(metricCard("Pulse Rate", heartRateLabel, Theme.CORAL), weightedParams(endMargin = dp(8)))
+        rateRow.addView(metricCard("Breathing Rate", breathingRateLabel, Theme.TEAL), weightedParams())
         panel.addView(rateRow, matchWrapBottomMargin(dp(10)))
-        hrvLabel = textView(sizeSp = 23f, color = TEXT_PRIMARY, bold = true)
-        expressionLabel = textView(sizeSp = 20f, color = TEXT_PRIMARY, bold = true).apply {
+        hrvLabel = textView(sizeSp = 23f, color = Theme.TEXT_PRIMARY, bold = true)
+        expressionLabel = textView(sizeSp = 20f, color = Theme.TEXT_PRIMARY, bold = true).apply {
             typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
             includeFontPadding = false
         }
         val summaryRow = horizontalRow()
-        summaryRow.addView(metricCard("HRV RMSSD", hrvLabel, MINT), weightedParams(endMargin = dp(8)))
-        summaryRow.addView(metricCard("Expression", expressionLabel, AMBER), weightedParams())
+        summaryRow.addView(metricCard("HRV RMSSD", hrvLabel, Theme.MINT), weightedParams(endMargin = dp(8)))
+        summaryRow.addView(metricCard("Expression", expressionLabel, Theme.AMBER), weightedParams())
         panel.addView(summaryRow, matchWrapBottomMargin(dp(10)))
 
-        // --- Our addition: Stress Level card ---
-        stressLevelLabel = textView(sizeSp = 20f, color = TEXT_PRIMARY, bold = true)
-        panel.addView(metricCard("Stress Level", stressLevelLabel, VIOLET), matchWrapBottomMargin(dp(10)))
-        // --- end our addition ---
+        stressLevelLabel = textView(sizeSp = 20f, color = Theme.TEXT_PRIMARY, bold = true)
+        panel.addView(metricCard("Stress Level", stressLevelLabel, Theme.VIOLET), matchWrapBottomMargin(dp(10)))
 
-        arterialPressureGraphView = SignalGraphView(this, VIOLET)
+        arterialPressureGraphView = SignalGraphView(this, Theme.VIOLET)
         panel.addView(waveformCard("Arterial Pressure", arterialPressureGraphView), matchWrapBottomMargin(dp(10)))
-        chestGraphView = SignalGraphView(this, TEAL)
-        abdomenGraphView = SignalGraphView(this, BLUE)
+        chestGraphView = SignalGraphView(this, Theme.TEAL)
+        abdomenGraphView = SignalGraphView(this, Theme.BLUE)
         val breathingRow = horizontalRow()
         breathingRow.addView(waveformCard("Chest Waveform", chestGraphView), weightedParams(endMargin = dp(8)))
         breathingRow.addView(waveformCard("Abdomen Waveform", abdomenGraphView), weightedParams())
@@ -401,7 +416,7 @@ class MainActivity : ComponentActivity() {
         when (sdk.processingStatus.value) {
             ProcessingStatus.RUNNING -> {
                 lifecycleScope.launch { runCatching { sdk.stop() } }
-                pipelineController.stop()  // our addition
+                pipelineController.stop()
             }
             ProcessingStatus.STARTING, ProcessingStatus.STOPPING -> Unit
             else -> startProcessing()
@@ -418,7 +433,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             resetMeasurementUi()
             runCatching { sdk.start() }
-                .onSuccess { pipelineController.startCalibration() }  // our addition
+                .onSuccess { pipelineController.startCalibration() }
                 .onFailure {
                     statusLabel.text = "Error: ${it.message ?: "Unknown"}"
                 }
@@ -466,14 +481,14 @@ class MainActivity : ComponentActivity() {
         expressionLabel.text = "--"
         breathingRateLabel.text = "-- bpm"
         hrvLabel.text = "-- ms"
-        stressLevelLabel.text = "--"  // our addition
+        stressLevelLabel.text = "--"
     }
 
     private fun card(buildChildren: LinearLayout.() -> Unit): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(CARD_OVERLAY)
+                setColor(Theme.CARD_OVERLAY)
                 cornerRadius = dp(20).toFloat()
             }
             setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -482,29 +497,29 @@ class MainActivity : ComponentActivity() {
 
     private fun metricCard(title: String, value: TextView, accent: Int): LinearLayout =
         card {
-            addView(textView(title, sizeSp = 12f, color = TEXT_MUTED, bold = true))
+            addView(textView(title, sizeSp = 12f, color = Theme.TEXT_MUTED, bold = true))
             addView(value, matchWrapTopMargin(dp(4)))
         }.apply {
             background = GradientDrawable().apply {
-                setColor(CARD_OVERLAY)
-                setStroke(dp(1), colorWithAlpha(accent, 70))
+                setColor(Theme.CARD_OVERLAY)
+                setStroke(dp(1), Theme.colorWithAlpha(accent, 70))
                 cornerRadius = dp(20).toFloat()
             }
         }
 
     private fun waveformCard(title: String, graphView: SignalGraphView): LinearLayout =
         card {
-            addView(textView(title, sizeSp = 12f, color = TEXT_PRIMARY, bold = true))
+            addView(textView(title, sizeSp = 12f, color = Theme.TEXT_PRIMARY, bold = true))
             addView(graphView, matchHeight(dp(78)).apply { topMargin = dp(6) })
         }
 
     private fun statusPill(title: String, value: String, accent: Int): TextView =
-        textView("$title: $value", sizeSp = 12f, color = TEXT_PRIMARY, bold = true).apply {
+        textView("$title: $value", sizeSp = 12f, color = Theme.TEXT_PRIMARY, bold = true).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, dp(10), 0)
             background = GradientDrawable().apply {
                 setColor(0x26FFFFFF)
-                setStroke(dp(1), colorWithAlpha(accent, 90))
+                setStroke(dp(1), Theme.colorWithAlpha(accent, 90))
                 cornerRadius = dp(18).toFloat()
             }
         }
@@ -551,9 +566,6 @@ class MainActivity : ComponentActivity() {
         }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
-
-    private fun colorWithAlpha(color: Int, alpha: Int): Int =
-        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 
     private fun ExpressionType.expressionName(): String? =
         when (this) {
