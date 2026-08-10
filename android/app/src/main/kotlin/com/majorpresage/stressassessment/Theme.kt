@@ -16,6 +16,7 @@ object Theme {
     val AMBER = 0xFFFBBF24.toInt()
 
     val BACKGROUND_TOP = 0xFF0B1020.toInt()
+    val BACKGROUND_MID = 0xFF080B14.toInt()   // three-stop variant used by WelcomeActivity
     val BACKGROUND_BOTTOM = 0xFF05070C.toInt()
 
     fun colorForLevel(level: String): Int = when (level) {
