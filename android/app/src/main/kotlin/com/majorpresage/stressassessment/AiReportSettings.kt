@@ -117,4 +117,34 @@ object AiReportSettings {
             see those elsewhere on the screen.
         """.trimIndent()
     }
+
+    /** Builds the prompt for RecommendationActivity's opt-in guided meditation: a short
+     * spoken-word script meant to be read aloud verbatim by Android's TextToSpeech engine
+     * and shown on-screen as captions. The strict "plain prose only" instructions matter
+     * here specifically because the output gets spoken literally -- unlike the other two
+     * prompts, any markdown or bracketed stage direction Gemini added would be read aloud
+     * as literal words ("asterisk", "pause", etc.), not rendered or silently skipped. */
+    fun buildGuidedMeditationPrompt(level: String): String {
+        val levelName = when (level) {
+            "RELAXED" -> "relaxed"
+            "MODERATE" -> "moderately stressed"
+            else -> "highly stressed"
+        }
+        return """
+            Write a short guided meditation script, meant to be read aloud by a
+            text-to-speech engine and shown as on-screen captions in a private, on-device
+            wellness app called CalmSense. It's for someone who just measured as $levelName.
+
+            Requirements:
+            - 130-200 words total, roughly 60-90 seconds when spoken aloud at a calm pace.
+            - Plain prose sentences only -- no markdown, no asterisks, no headings, no
+              bracketed stage directions like "(pause)" or "(breathe)". Every word you write
+              will be spoken aloud literally, so only include words meant to be heard.
+            - Start with a simple settling-in line, move through 2-3 short guided moments
+              (e.g. noticing breath, relaxing the body, a calming thought), and end with a
+              gentle closing line.
+            - Warm, calm, second-person ("you") tone. No medical advice, diagnoses, or
+              alarming language -- this is a wellness reflection, not a clinical exercise.
+        """.trimIndent()
+    }
 }

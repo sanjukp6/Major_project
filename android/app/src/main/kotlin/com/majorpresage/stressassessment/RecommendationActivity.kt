@@ -12,6 +12,8 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -19,6 +21,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
@@ -30,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -56,6 +60,14 @@ import kotlin.math.roundToInt
  * once it arrives, with a small "PERSONALIZED FOR YOU" label. On any failure it silently
  * keeps the static copy; this screen never shows an error, unlike Trends' "Generate"
  * button, since this happens automatically rather than from a deliberate user tap.
+ *
+ * Also opt-in-gated: a "Guided Meditation" option that asks Gemini to write a short
+ * (~60-90s) spoken-word meditation script tailored to the reading, then reads it aloud with
+ * Android's built-in TextToSpeech engine (no bundled audio assets, no new dependency). The
+ * script is also shown on-screen as captions -- both for accessibility and so the feature
+ * still demonstrably works if a given device's TTS voice pack is missing/broken. Unlike the
+ * personalized-tip upgrade above, this IS a deliberate user-triggered action (a button tap),
+ * so failures here surface a real error + retry, matching Trends' "Generate" pattern.
  */
 class RecommendationActivity : ComponentActivity() {
     companion object {
@@ -65,12 +77,19 @@ class RecommendationActivity : ComponentActivity() {
     }
 
     private lateinit var meta: LevelMeta
+    private lateinit var levelKey: String
     private var confidencePct: Int = 0
     private lateinit var container: FrameLayout
 
     private var aiTipText: String? = null
     private lateinit var bodyText: TextView
     private lateinit var personalizedBadge: TextView
+
+    private var meditationScript: String? = null
+    private var meditationLoading = false
+    private var meditationError: String? = null
+    private lateinit var tts: TextToSpeech
+    private var ttsReady = false
 
     private var mode = "reco"
     private var phase = 0
@@ -86,11 +105,19 @@ class RecommendationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val level = intent.getStringExtra(EXTRA_LEVEL) ?: "MODERATE"
+        levelKey = intent.getStringExtra(EXTRA_LEVEL) ?: "MODERATE"
         confidencePct = (intent.getFloatExtra(EXTRA_CONFIDENCE, 0f) * 100).roundToInt()
-        meta = levelMeta(level)
+        meta = levelMeta(levelKey)
         buildUi()
-        maybeGeneratePersonalizedTip(level)
+        maybeGeneratePersonalizedTip(levelKey)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::tts.isInitialized) {
+            tts.stop()
+            tts.shutdown()
+        }
     }
 
     private fun maybeGeneratePersonalizedTip(level: String) {
@@ -151,7 +178,11 @@ class RecommendationActivity : ComponentActivity() {
 
     private fun renderBody() {
         container.removeAllViews()
-        val screen = if (mode == "breathe") buildBreatheScreen() else buildRecoScreen()
+        val screen = when (mode) {
+            "breathe" -> buildBreatheScreen()
+            "meditate" -> buildMeditateScreen()
+            else -> buildRecoScreen()
+        }
         container.addView(screen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (mode == "breathe") updatePhaseUi()
     }
@@ -274,13 +305,42 @@ class RecommendationActivity : ComponentActivity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         }
 
+        // Opt-in only (see AiReportSettings.kt) -- not shown at all unless AI Summaries is
+        // enabled with a saved key, matching Trends' "no upsell nagging" rule.
+        val showMeditationOption = AiReportSettings.isEnabled(this) && !AiReportSettings.getApiKey(this).isNullOrBlank()
+        if (showMeditationOption) {
+            if (meta.ctaLabel != null) {
+                card.addView(TextView(this).apply {
+                    text = "Or try a guided meditation"
+                    setTextColor(meta.color)
+                    textSize = 14f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(10), 0, dp(4))
+                    setOnClickListener { startGuidedMeditation() }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+            } else {
+                card.addView(Button(this).apply {
+                    text = "Try a Guided Meditation"
+                    setAllCaps(false)
+                    textSize = 16.5f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF0C1018.toInt())
+                    backgroundTintList = ColorStateList.valueOf(0xFFF6F8FB.toInt())
+                    elevation = dp(6).toFloat()
+                    setOnClickListener { startGuidedMeditation() }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(24) })
+            }
+        }
+
         column.addView(card, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(30); leftMargin = dp(26); rightMargin = dp(26) })
 
         column.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val isPrimary = meta.ctaLabel == null
+        val hasPrimaryCta = meta.ctaLabel != null || showMeditationOption
+        val isPrimary = !hasPrimaryCta
         val homeButton = Button(this).apply {
             text = "Back to Home"
             setAllCaps(false)
@@ -421,6 +481,181 @@ class RecommendationActivity : ComponentActivity() {
                 updatePhaseUi()
             }
         }
+    }
+
+    // ---- guided meditation view (opt-in, see AiReportSettings.kt) ----
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildMeditateScreen(): View {
+        val screen = FrameLayout(this)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        val pulse = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Theme.colorWithAlpha(meta.color, 46))
+                setStroke(dp(1), Theme.colorWithAlpha(meta.color, 87))
+            }
+        }
+        pulse.addView(HeartGlyphView(this, meta.color), FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+        column.addView(pulse, LinearLayout.LayoutParams(dp(120), dp(120)).apply { topMargin = dp(90); bottomMargin = dp(28) })
+        if (meditationScript != null) startPulseAnimation(pulse)
+
+        when {
+            meditationLoading -> {
+                column.addView(TextView(this).apply {
+                    text = "Writing your meditation…"
+                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 168))
+                    textSize = 15.5f
+                })
+            }
+            meditationError != null -> {
+                column.addView(TextView(this).apply {
+                    text = meditationError
+                    setTextColor(Theme.CORAL)
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    leftMargin = dp(30); rightMargin = dp(30); bottomMargin = dp(18)
+                })
+                column.addView(Button(this).apply {
+                    text = "Try again"
+                    setAllCaps(false)
+                    textSize = 15.5f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF0C1018.toInt())
+                    backgroundTintList = ColorStateList.valueOf(0xFFF6F8FB.toInt())
+                    setOnClickListener { startGuidedMeditation() }
+                }, LinearLayout.LayoutParams(dp(160), dp(48)))
+            }
+            meditationScript != null -> {
+                column.addView(TextView(this).apply {
+                    text = "Playing…"
+                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 128))
+                    textSize = 13f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    letterSpacing = 0.06f
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(18) })
+
+                val captionScroll = ScrollView(this)
+                captionScroll.addView(TextView(this).apply {
+                    text = meditationScript
+                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 168))
+                    textSize = 15f
+                    gravity = Gravity.CENTER
+                    setLineSpacing(dp(4).toFloat(), 1f)
+                }, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                column.addView(captionScroll, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+                ).apply { leftMargin = dp(30); rightMargin = dp(30) })
+            }
+        }
+
+        val stopButton = TextView(this).apply {
+            text = "Stop"
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 138))
+            textSize = 16f
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { stopMeditation() }
+        }
+        column.addView(stopButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(14); bottomMargin = dp(40) })
+
+        screen.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        return screen
+    }
+
+    /** Slow, gentle breathing-style pulse on the icon circle while narration plays --
+     * purely decorative, not synced to speech timing (TTS doesn't expose word-level timing
+     * without extra API surface this feature doesn't need). */
+    private fun startPulseAnimation(view: View) {
+        view.animate().scaleX(1.08f).scaleY(1.08f).setDuration(1800)
+            .withEndAction {
+                if (mode == "meditate") {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(1800)
+                        .withEndAction { if (mode == "meditate") startPulseAnimation(view) }
+                        .start()
+                }
+            }.start()
+    }
+
+    private fun startGuidedMeditation() {
+        val apiKey = AiReportSettings.getApiKey(this)
+        if (apiKey.isNullOrBlank()) return // the button that calls this is already gated on a key existing
+        mode = "meditate"
+        meditationScript = null
+        meditationError = null
+        meditationLoading = true
+        renderBody()
+        lifecycleScope.launch {
+            val prompt = AiReportSettings.buildGuidedMeditationPrompt(levelKey)
+            val result = withContext(Dispatchers.IO) { GeminiReportClient.generateReport(apiKey, prompt) }
+            meditationLoading = false
+            result.onSuccess { script ->
+                meditationScript = script
+                if (mode == "meditate") {
+                    renderBody()
+                    speakMeditation(script)
+                }
+            }.onFailure {
+                meditationError = "Couldn't start the guided meditation: ${it.message ?: "unknown error"}"
+                if (mode == "meditate") renderBody()
+            }
+        }
+    }
+
+    private fun ensureTts(onReady: () -> Unit) {
+        if (::tts.isInitialized && ttsReady) {
+            onReady()
+            return
+        }
+        tts = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                tts.setLanguage(Locale.getDefault())
+                onReady()
+            } else {
+                meditationError = "Text-to-speech isn't available on this device."
+                if (mode == "meditate") renderBody()
+            }
+        }
+    }
+
+    private fun speakMeditation(script: String) {
+        ensureTts {
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    runOnUiThread {
+                        if (mode == "meditate") {
+                            mode = "reco"
+                            renderBody()
+                        }
+                    }
+                }
+                @Suppress("OVERRIDE_DEPRECATION")
+                override fun onError(utteranceId: String?) {
+                    runOnUiThread {
+                        if (mode == "meditate") {
+                            mode = "reco"
+                            renderBody()
+                        }
+                    }
+                }
+            })
+            tts.speak(script, TextToSpeech.QUEUE_FLUSH, null, "calmsense_meditation")
+        }
+    }
+
+    private fun stopMeditation() {
+        if (::tts.isInitialized) tts.stop()
+        mode = "reco"
+        renderBody()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
