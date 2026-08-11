@@ -42,9 +42,11 @@ import kotlinx.coroutines.launch
 
 /**
  * The live capture screen -- was MainActivity/the app's only screen before the UI
- * restructure; now reached from HomeActivity via "New Assessment" and returns there via
- * the system back button (no custom navigation needed, standard Activity back-stack
- * behavior since this is launched with startActivity()).
+ * restructure; reached from HomeActivity via "New Assessment". Stopping a session (once at
+ * least one prediction has landed) hands off to RecommendationActivity with that prediction
+ * and finishes this Activity, so back-stack-wise the flow is Home -> Capture (removed) ->
+ * Recommendation -> Home. Backing out before any prediction lands just returns to Home via
+ * the system back button, same as before.
  *
  * Extends Presage's SmartSpectra quickstart demo with our own stress classifier: Presage
  * supplies mean_hr_bpm/sdnn_ms/rmssd_ms (Layer 2, cardio) AND the raw face landmarks we
@@ -97,6 +99,7 @@ class CaptureActivity : ComponentActivity() {
     private var latestPressureTimestamp: Long = Long.MIN_VALUE
     private var lastFaceFrameWallClockMs: Long = 0L
     private var permissionPermanentlyDenied = false
+    private var latestPrediction: StressClassifier.Prediction? = null
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -149,6 +152,7 @@ class CaptureActivity : ComponentActivity() {
                 val pct = (prediction.confidence * 100).roundToInt()
                 stressLevelLabel.text = "${prediction.level} ($pct%)"
                 savePrediction(prediction)  // new: persist every prediction locally
+                latestPrediction = prediction
             },
             onWindowSkipped = { /* no-op for now -- see SETUP.md if this fires constantly */ },
         )
@@ -485,10 +489,24 @@ class CaptureActivity : ComponentActivity() {
             ProcessingStatus.RUNNING -> {
                 lifecycleScope.launch { runCatching { sdk.stop() } }
                 pipelineController.stop()
+                // Hand off to the recommendation screen with whatever we last predicted --
+                // if the session was stopped before calibration ever finished, there's
+                // nothing to hand off, so just stay here rather than launching with no data.
+                latestPrediction?.let { navigateToRecommendation(it) }
             }
             ProcessingStatus.STARTING, ProcessingStatus.STOPPING -> Unit
             else -> startProcessing()
         }
+    }
+
+    private fun navigateToRecommendation(prediction: StressClassifier.Prediction) {
+        startActivity(
+            Intent(this, RecommendationActivity::class.java).apply {
+                putExtra(RecommendationActivity.EXTRA_LEVEL, prediction.level.name)
+                putExtra(RecommendationActivity.EXTRA_CONFIDENCE, prediction.confidence)
+            },
+        )
+        finish()
     }
 
     private fun startProcessing() {
@@ -586,6 +604,7 @@ class CaptureActivity : ComponentActivity() {
         latestPressureTimestamp = Long.MIN_VALUE
         lastFaceFrameWallClockMs = 0L
         noFaceHintView.visibility = View.GONE
+        latestPrediction = null
         chestGraphView.reset()
         abdomenGraphView.reset()
         arterialPressureGraphView.reset()
