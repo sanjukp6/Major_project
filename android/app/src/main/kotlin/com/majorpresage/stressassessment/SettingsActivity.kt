@@ -435,45 +435,9 @@ class SettingsActivity : ComponentActivity() {
 
 /** Low-key ambient glow behind the header, matching the design's muted `cs-drift` keyframes
  * (11s, blue-tinted, barely-there compared to Welcome/Onboarding's hero glows). */
-private class LowKeyGlowView(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var animator: ValueAnimator? = null
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w == 0 || h == 0) return
-        paint.shader = RadialGradient(
-            w / 2f, h / 2f, w / 2f,
-            intArrayOf(Theme.colorWithAlpha(Theme.BLUE, 26), Theme.colorWithAlpha(Theme.BLUE, 0)),
-            floatArrayOf(0f, 0.7f),
-            Shader.TileMode.CLAMP,
-        )
-        animator?.cancel()
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 11000
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener {
-                val t = it.animatedValue as Float
-                val wave = (kotlin.math.sin(t * 2 * Math.PI).toFloat() + 1f) / 2f
-                translationY = -dpf(10f) * wave
-                alpha = 0.5f + 0.2f * wave
-            }
-            start()
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        animator?.cancel()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.drawCircle(width / 2f, height / 2f, width / 2f, paint)
-    }
-
-    private fun dpf(value: Float): Float = value * resources.displayMetrics.density
-}
+// LowKeyGlowView moved to Theme.kt -- was an exact duplicate of TrendsActivity's copy,
+// which Kotlin rejects once both files exist in the same package (see Theme.kt's doc
+// comment on the class for why).
 
 /** Generic stroked-glyph icon view: `build` draws into a 24x24 coordinate space scaled to
  * the view's actual size, so the same class serves every small icon in this screen instead
