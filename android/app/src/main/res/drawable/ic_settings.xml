@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Feather Icons "settings" glyph, path data copied verbatim from the CalmSense
-     Dashboard design's inline SVG (viewBox 0 0 24 24) to avoid transcription risk --
+     Dashboard design's inline SVG (viewBox 0 0 24 24) to avoid transcription risk;
      Android's vector pathData parser accepts the same path-command grammar as SVG. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
