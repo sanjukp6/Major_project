@@ -291,6 +291,28 @@ class HomeActivity : ComponentActivity() {
                 cornerRadius = dp(14).toFloat()
             }
             addView(ImageView(this@HomeActivity).apply {
+                setImageResource(R.drawable.ic_trends)
+            }, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+            isClickable = true
+            setOnClickListener {
+                startActivity(Intent(this@HomeActivity, TrendsActivity::class.java))
+            }
+            setOnTouchListener { view, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(100).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                }
+                false
+            }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) })
+
+        headerRow.addView(FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Theme.colorWithAlpha(Color.WHITE, 10))
+                setStroke(dp(1), Theme.colorWithAlpha(Color.WHITE, 26))
+                cornerRadius = dp(14).toFloat()
+            }
+            addView(ImageView(this@HomeActivity).apply {
                 setImageResource(R.drawable.ic_settings)
             }, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
             isClickable = true
