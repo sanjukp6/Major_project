@@ -41,8 +41,7 @@ import kotlin.math.roundToInt
  * the actual screen).
  *
  * Always shown on cold start (not gated to first-launch-only) -- "Get Started" navigates
- * to HomeActivity and finishes this Activity, so the back button from Home exits the app
- * rather than returning here.
+ * to OnboardingActivity and finishes this Activity, so the back button never returns here.
  */
 class WelcomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,7 +172,7 @@ class WelcomeActivity : ComponentActivity() {
             elevation = dp(6).toFloat()
             alpha = 0f
             setOnClickListener {
-                startActivity(Intent(this@WelcomeActivity, HomeActivity::class.java))
+                startActivity(Intent(this@WelcomeActivity, OnboardingActivity::class.java))
                 finish()
             }
             setOnTouchListener { view, event ->
