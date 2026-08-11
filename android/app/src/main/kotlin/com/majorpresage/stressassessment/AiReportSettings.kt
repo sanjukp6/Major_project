@@ -81,4 +81,40 @@ object AiReportSettings {
             "you".
         """.trimIndent()
     }
+
+    /** Builds the prompt for a one-off, personalized tip shown right after a single
+     * reading (RecommendationActivity), as opposed to [buildReportPrompt]'s multi-day
+     * trend summary. `recentResults` (most-recent-first, e.g. from
+     * AssessmentDao.getRecent()) is optional context only -- an empty list is handled
+     * gracefully, not treated as an error. */
+    fun buildRecommendationPrompt(level: String, confidencePct: Int, recentResults: List<AssessmentResult>): String {
+        val levelName = when (level) {
+            "RELAXED" -> "Relaxed"
+            "MODERATE" -> "Moderate"
+            else -> "High"
+        }
+        val recentLine = if (recentResults.size > 1) {
+            val counts = recentResults.groupingBy { it.stressLevel }.eachCount()
+            "Recent readings before this one: " + listOf("RELAXED", "MODERATE", "HIGH").joinToString(", ") { lvl ->
+                "$lvl x${counts[lvl] ?: 0}"
+            }
+        } else {
+            "This is one of the user's first readings -- no recent history yet."
+        }
+
+        return """
+            You are writing a short, warm, one-off wellness tip inside a private, on-device
+            stress-assessment app called CalmSense, shown immediately after a single reading.
+
+            This reading: $levelName stress level, $confidencePct% confidence.
+            $recentLine
+
+            Write 2-3 short sentences of warm, personal, plain-language encouragement or
+            advice tailored to this specific reading and recent pattern (if any). Do not give
+            medical advice, diagnoses, or alarming language -- this is a wellness reflection,
+            not a clinical assessment. Speak directly to the user as "you". Do not repeat the
+            exact stress level name or confidence percentage back to them -- they can already
+            see those elsewhere on the screen.
+        """.trimIndent()
+    }
 }

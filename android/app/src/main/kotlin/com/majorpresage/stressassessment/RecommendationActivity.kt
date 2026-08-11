@@ -25,9 +25,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -46,6 +48,14 @@ import kotlin.math.roundToInt
  * the icon in particular is a simplified approximation (see HeartGlyphView), not an exact
  * SVG port, since its literal arc radii don't actually fit its endpoints (a small
  * inconsistency in the source SVG itself, not worth solving for a 26dp decorative icon).
+ *
+ * If the opt-in AI Summary Reports feature is enabled (see AiReportSettings.kt), the
+ * recommendation card's body text is quietly upgraded in place: it shows the static
+ * per-level copy immediately (so the screen is never empty/loading-blocked), then swaps in
+ * a one-off Gemini-personalized tip -- based on this specific reading and recent history --
+ * once it arrives, with a small "PERSONALIZED FOR YOU" label. On any failure it silently
+ * keeps the static copy; this screen never shows an error, unlike Trends' "Generate"
+ * button, since this happens automatically rather than from a deliberate user tap.
  */
 class RecommendationActivity : ComponentActivity() {
     companion object {
@@ -57,6 +67,10 @@ class RecommendationActivity : ComponentActivity() {
     private lateinit var meta: LevelMeta
     private var confidencePct: Int = 0
     private lateinit var container: FrameLayout
+
+    private var aiTipText: String? = null
+    private lateinit var bodyText: TextView
+    private lateinit var personalizedBadge: TextView
 
     private var mode = "reco"
     private var phase = 0
@@ -76,6 +90,35 @@ class RecommendationActivity : ComponentActivity() {
         confidencePct = (intent.getFloatExtra(EXTRA_CONFIDENCE, 0f) * 100).roundToInt()
         meta = levelMeta(level)
         buildUi()
+        maybeGeneratePersonalizedTip(level)
+    }
+
+    private fun maybeGeneratePersonalizedTip(level: String) {
+        val apiKey = AiReportSettings.getApiKey(this)
+        if (!AiReportSettings.isEnabled(this) || apiKey.isNullOrBlank()) return
+        lifecycleScope.launch {
+            // getRecent() is DESC by timestamp, and the reading that landed us on this
+            // screen was just saved as the newest row in CaptureActivity -- drop(1) to
+            // exclude it from its own "recent history" context.
+            val recent = runCatching {
+                AppDatabase.get(this@RecommendationActivity).assessmentDao().getRecent(9).drop(1)
+            }.getOrDefault(emptyList())
+            val prompt = AiReportSettings.buildRecommendationPrompt(level, confidencePct, recent)
+            val result = withContext(Dispatchers.IO) { GeminiReportClient.generateReport(apiKey, prompt) }
+            result.onSuccess { text ->
+                aiTipText = text
+                if (mode == "reco" && ::bodyText.isInitialized) {
+                    bodyText.animate().alpha(0f).setDuration(150).withEndAction {
+                        bodyText.text = text
+                        personalizedBadge.visibility = View.VISIBLE
+                        bodyText.animate().alpha(1f).setDuration(220).start()
+                    }.start()
+                }
+            }
+            // Silent on failure -- the static per-level copy already showing is a perfectly
+            // good fallback, and this is an automatic background upgrade, not a user-
+            // triggered action, so an error message here would be more alarming than useful.
+        }
     }
 
     private fun buildUi() {
@@ -183,14 +226,25 @@ class RecommendationActivity : ComponentActivity() {
             setTextColor(Theme.TEXT_PRIMARY)
             textSize = 25f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
-        card.addView(TextView(this).apply {
-            text = meta.body
+        personalizedBadge = TextView(this).apply {
+            text = "PERSONALIZED FOR YOU"
+            setTextColor(meta.color)
+            textSize = 10.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            letterSpacing = 0.09f
+            visibility = if (aiTipText != null) View.VISIBLE else View.GONE
+        }
+        card.addView(personalizedBadge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        bodyText = TextView(this).apply {
+            text = aiTipText ?: meta.body
             setTextColor(Theme.colorWithAlpha(Color.WHITE, 158))
             textSize = 15.5f
             setLineSpacing(dp(3).toFloat(), 1f)
-        })
+        }
+        card.addView(bodyText)
 
         if (meta.ctaLabel != null) {
             val ctaButton = Button(this).apply {
