@@ -1,6 +1,7 @@
 package com.majorpresage.stressassessment
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -8,7 +9,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +22,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -33,6 +37,7 @@ import com.presagetech.smartspectra.proto.MetricsProto.ExpressionType
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -83,18 +88,29 @@ class CaptureActivity : ComponentActivity() {
     private lateinit var statusLabel: TextView
     private lateinit var validationLabel: TextView
     private lateinit var toggleButton: Button
+    private lateinit var permissionOverlay: FrameLayout
+    private lateinit var permissionButton: Button
+    private lateinit var noFaceHintView: TextView
 
     private var latestChestTimestamp: Long = Long.MIN_VALUE
     private var latestAbdomenTimestamp: Long = Long.MIN_VALUE
     private var latestPressureTimestamp: Long = Long.MIN_VALUE
+    private var lastFaceFrameWallClockMs: Long = 0L
+    private var permissionPermanentlyDenied = false
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
+            hidePermissionOverlay()
             startProcessing()
         } else {
-            statusLabel.text = "Status: Camera required"
+            // If the system won't show a rationale anymore, the user picked "Don't ask
+            // again" (or it's permanently denied on this OS version) -- a second
+            // launch() call would silently no-op, so route to the app's system Settings
+            // page instead.
+            permissionPermanentlyDenied = !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.CAMERA)
+            showPermissionOverlay()
         }
     }
 
@@ -259,6 +275,7 @@ class CaptureActivity : ComponentActivity() {
                 metrics.face.landmarksList.forEach { sample ->
                     if (sample.timestamp > latestLandmarksTimestamp) {
                         latestLandmarksTimestamp = sample.timestamp
+                        lastFaceFrameWallClockMs = System.currentTimeMillis()
                         val points = sample.valueList
                         val maxIdxNeeded = maxOf(
                             FaceEarExtractor.RIGHT_EYE_EAR_IDX.max(),
@@ -345,6 +362,22 @@ class CaptureActivity : ComponentActivity() {
         topRow.addView(validationLabel, weightedParams(endMargin = dp(8)))
         topRow.addView(toggleButton, LinearLayout.LayoutParams(dp(92), dp(42)))
         topPanel.addView(topRow)
+        noFaceHintView = textView(
+            "No face detected — center your face in frame",
+            sizeSp = 12f, color = Theme.TEXT_PRIMARY, bold = true,
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Theme.colorWithAlpha(Theme.AMBER, 46))
+                setStroke(dp(1), Theme.colorWithAlpha(Theme.AMBER, 140))
+                cornerRadius = dp(14).toFloat()
+            }
+            visibility = View.GONE
+        }
+        topPanel.addView(noFaceHintView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(8); gravity = Gravity.CENTER_HORIZONTAL })
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(horizontalInset, 0, horizontalInset, 0)
@@ -385,6 +418,41 @@ class CaptureActivity : ComponentActivity() {
         breathingRow.addView(waveformCard("Chest Waveform", chestGraphView), weightedParams(endMargin = dp(8)))
         breathingRow.addView(waveformCard("Abdomen Waveform", abdomenGraphView), weightedParams())
         panel.addView(breathingRow, matchHeight(dp(126)))
+
+        // Camera-permission-denied state -- shown over everything else instead of just
+        // rewriting statusLabel's text, since a bare status-pill message gives the user no
+        // way to actually recover from a denial.
+        permissionOverlay = FrameLayout(this).apply {
+            setBackgroundColor(0xF2080B14.toInt())
+            visibility = View.GONE
+        }
+        val permissionColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(32), 0, dp(32), 0)
+        }
+        permissionColumn.addView(textView(
+            "Camera access needed", sizeSp = 19f, color = Theme.TEXT_PRIMARY, bold = true,
+        ).apply { gravity = Gravity.CENTER })
+        permissionColumn.addView(textView(
+            "CalmSense needs your camera to read pulse and facial signals for this assessment. Nothing is recorded or leaves your phone.",
+            sizeSp = 14f, color = Theme.TEXT_MUTED,
+        ).apply { gravity = Gravity.CENTER }, matchWrapTopMargin(dp(10)))
+        permissionButton = Button(this).apply {
+            text = "Grant Camera Access"
+            setAllCaps(false)
+            setTextColor(Color.BLACK)
+            backgroundTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnClickListener { onPermissionButtonClick() }
+        }
+        permissionColumn.addView(permissionButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52),
+        ).apply { topMargin = dp(22) })
+        permissionOverlay.addView(permissionColumn, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER,
+        ))
+        root.addView(permissionOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
             val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             val previewTopMargin = systemBars.top + topInsetSpacing
@@ -430,13 +498,55 @@ class CaptureActivity : ComponentActivity() {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
             return
         }
+        hidePermissionOverlay()
         lifecycleScope.launch {
             resetMeasurementUi()
             runCatching { sdk.start() }
-                .onSuccess { pipelineController.startCalibration() }
+                .onSuccess {
+                    pipelineController.startCalibration()
+                    startFaceDetectionWatcher()
+                }
                 .onFailure {
                     statusLabel.text = "Error: ${it.message ?: "Unknown"}"
                 }
+        }
+    }
+
+    private fun showPermissionOverlay() {
+        permissionButton.text = if (permissionPermanentlyDenied) "Open Settings" else "Grant Camera Access"
+        permissionOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hidePermissionOverlay() {
+        permissionOverlay.visibility = View.GONE
+    }
+
+    private fun onPermissionButtonClick() {
+        if (permissionPermanentlyDenied) {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", packageName, null)
+                },
+            )
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    /** Polls once a second while RUNNING and shows a hint if no new face-landmark frame has
+     * arrived in 3s -- otherwise the metric cards just silently freeze on stale values with
+     * no indication the camera has lost the user's face. Runs inside lifecycleScope so it's
+     * automatically cancelled on stop/destroy; the while-condition itself ends the loop
+     * within ~1s of processing actually stopping. */
+    private fun startFaceDetectionWatcher() {
+        lifecycleScope.launch {
+            while (sdk.processingStatus.value == ProcessingStatus.RUNNING) {
+                val staleMs = System.currentTimeMillis() - lastFaceFrameWallClockMs
+                noFaceHintView.visibility =
+                    if (lastFaceFrameWallClockMs > 0 && staleMs > 3000) View.VISIBLE else View.GONE
+                delay(1000)
+            }
+            noFaceHintView.visibility = View.GONE
         }
     }
 
@@ -474,6 +584,8 @@ class CaptureActivity : ComponentActivity() {
         latestChestTimestamp = Long.MIN_VALUE
         latestAbdomenTimestamp = Long.MIN_VALUE
         latestPressureTimestamp = Long.MIN_VALUE
+        lastFaceFrameWallClockMs = 0L
+        noFaceHintView.visibility = View.GONE
         chestGraphView.reset()
         abdomenGraphView.reset()
         arterialPressureGraphView.reset()

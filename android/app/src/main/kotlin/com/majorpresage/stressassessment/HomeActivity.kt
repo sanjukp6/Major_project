@@ -44,6 +44,7 @@ import kotlin.math.roundToInt
  */
 class HomeActivity : ComponentActivity() {
     private lateinit var latestCard: LinearLayout
+    private lateinit var historyHeaderRow: LinearLayout
     private lateinit var historyContainer: LinearLayout
     private val dayTimeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
     private val weekdayFormat = SimpleDateFormat("EEE", Locale.getDefault())
@@ -136,6 +137,10 @@ class HomeActivity : ComponentActivity() {
     // ---- History list ----
 
     private fun renderHistory(results: List<AssessmentResult>) {
+        // Nothing to show yet if there's 0-1 total assessments (the single one, if any,
+        // is already shown in the Latest Reading card above) -- hide the section entirely
+        // rather than leaving a "History" header floating over an empty list.
+        historyHeaderRow.visibility = if (results.isEmpty()) View.GONE else View.VISIBLE
         historyContainer.removeAllViews()
         for (result in results) {
             historyContainer.addView(historyRow(result))
@@ -348,7 +353,7 @@ class HomeActivity : ComponentActivity() {
         scrollContent.addView(latestCard)
 
         // history
-        val historyHeaderRow = LinearLayout(this).apply {
+        historyHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
