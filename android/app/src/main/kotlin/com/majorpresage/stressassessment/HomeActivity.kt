@@ -279,8 +279,6 @@ class HomeActivity : ComponentActivity() {
         brandRow.addView(brandTextCol)
         headerRow.addView(brandRow)
 
-        // settings button -- not wired to a screen yet (none exists), kept for visual
-        // parity with the design; tapping it currently does nothing.
         headerRow.addView(FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 setColor(Theme.colorWithAlpha(Color.WHITE, 10))
@@ -290,6 +288,17 @@ class HomeActivity : ComponentActivity() {
             addView(ImageView(this@HomeActivity).apply {
                 setImageResource(R.drawable.ic_settings)
             }, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+            isClickable = true
+            setOnClickListener {
+                startActivity(Intent(this@HomeActivity, SettingsActivity::class.java))
+            }
+            setOnTouchListener { view, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(100).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                }
+                false
+            }
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
 
         scrollContent.addView(headerRow)
