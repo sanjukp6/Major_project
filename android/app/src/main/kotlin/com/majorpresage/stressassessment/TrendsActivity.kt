@@ -3,6 +3,8 @@ package com.majorpresage.stressassessment
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -15,6 +17,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,7 +27,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -44,6 +49,10 @@ import kotlin.math.roundToInt
  * hits). Days/weeks with zero readings are simply omitted from the chart rather than
  * fabricated as a flat line, and the whole chart+breakdown section is replaced with an
  * honest empty state when the selected period has no readings at all.
+ *
+ * Also hosts the opt-in "AI Summary" card (only shown once enabled in Settings -- see
+ * AiReportSettings.kt), which sends this same period's numeric aggregates to Google Gemini
+ * to generate a short plain-language summary.
  */
 class TrendsActivity : ComponentActivity() {
     private lateinit var bodyContainer: LinearLayout
@@ -51,6 +60,10 @@ class TrendsActivity : ComponentActivity() {
     private lateinit var monthButton: TextView
     private var range: String = "Week"
     private var allResults: List<AssessmentResult> = emptyList()
+
+    private var aiReportText: String? = null
+    private var aiReportLoading = false
+    private var aiReportError: String? = null
 
     private val weekdayFormat = SimpleDateFormat("EEE", Locale.getDefault())
 
@@ -206,7 +219,16 @@ class TrendsActivity : ComponentActivity() {
         breakdownCard.addView(breakdownLegend(trends.breakdownPct), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(16) })
-        bodyContainer.addView(breakdownCard)
+        bodyContainer.addView(breakdownCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(16) })
+
+        // Opt-in only -- see AiReportSettings.kt's doc comment for the privacy framing.
+        // Not shown at all unless the user has already turned this on in Settings; this
+        // screen never nags a user who hasn't opted in.
+        if (AiReportSettings.isEnabled(this)) {
+            bodyContainer.addView(buildAiSummarySection(trends))
+        }
     }
 
     // ---- building blocks ----
@@ -259,6 +281,8 @@ class TrendsActivity : ComponentActivity() {
         setOnClickListener {
             if (range != label) {
                 range = label
+                aiReportText = null
+                aiReportError = null
                 renderBody()
             }
         }
@@ -363,6 +387,96 @@ class TrendsActivity : ComponentActivity() {
         return card
     }
 
+    // ---- AI Summary (opt-in, see AiReportSettings.kt) ----
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildAiSummarySection(trends: TrendsData): LinearLayout {
+        val card = cardContainer()
+        card.addView(TextView(this).apply {
+            text = "AI Summary"
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 128))
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            letterSpacing = 0.04f
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+
+        val apiKey = AiReportSettings.getApiKey(this)
+        when {
+            apiKey.isNullOrBlank() -> {
+                card.addView(TextView(this).apply {
+                    text = "Add your Gemini API key in Settings to generate a plain-language summary of these trends."
+                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 138))
+                    textSize = 13.5f
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                })
+                card.addView(TextView(this).apply {
+                    text = "Open Settings"
+                    setTextColor(Theme.VIOLET)
+                    textSize = 13.5f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setOnClickListener { startActivity(Intent(this@TrendsActivity, SettingsActivity::class.java)) }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+            }
+            aiReportLoading -> {
+                card.addView(TextView(this).apply {
+                    text = "Generating summary…"
+                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 138))
+                    textSize = 13.5f
+                })
+            }
+            aiReportText != null -> {
+                card.addView(TextView(this).apply {
+                    text = aiReportText
+                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 199))
+                    textSize = 14.5f
+                    setLineSpacing(dp(3).toFloat(), 1f)
+                })
+                card.addView(TextView(this).apply {
+                    text = "Regenerate"
+                    setTextColor(Theme.VIOLET)
+                    textSize = 13.5f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setOnClickListener { runAiSummary(trends, apiKey) }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+            }
+            else -> {
+                if (aiReportError != null) {
+                    card.addView(TextView(this).apply {
+                        text = aiReportError
+                        setTextColor(Theme.CORAL)
+                        textSize = 13f
+                        setLineSpacing(dp(2).toFloat(), 1f)
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+                }
+                card.addView(Button(this).apply {
+                    text = "Generate AI Summary"
+                    setAllCaps(false)
+                    textSize = 15.5f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF0C1018.toInt())
+                    backgroundTintList = ColorStateList.valueOf(0xFFF6F8FB.toInt())
+                    setOnClickListener { runAiSummary(trends, apiKey) }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
+            }
+        }
+        return card
+    }
+
+    private fun runAiSummary(trends: TrendsData, apiKey: String) {
+        aiReportLoading = true
+        aiReportError = null
+        renderBody()
+        lifecycleScope.launch {
+            val rangeLabel = if (range == "Week") "past 7 days" else "past 4 weeks"
+            val prompt = AiReportSettings.buildReportPrompt(rangeLabel, trends.periodResults)
+            val result = withContext(Dispatchers.IO) { GeminiReportClient.generateReport(apiKey, prompt) }
+            aiReportLoading = false
+            result.onSuccess { aiReportText = it }
+                .onFailure { aiReportError = "Couldn't generate a summary: ${it.message ?: "unknown error"}" }
+            renderBody()
+        }
+    }
+
     // ---- data aggregation (real Room data, not the design's mock arrays) ----
 
     private fun levelValue(name: String): Int = when (name) {
@@ -447,7 +561,7 @@ class TrendsActivity : ComponentActivity() {
             )
         }
 
-        return TrendsData(labels, values, current.size, avgLevel, trendWord, trendDir, breakdownPct)
+        return TrendsData(labels, values, current.size, avgLevel, trendWord, trendDir, breakdownPct, current)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
@@ -461,6 +575,10 @@ private data class TrendsData(
     val trendWord: String,
     val trendDir: String,
     val breakdownPct: Map<String, Int>,
+    /** The raw per-reading results for this period -- used only to build the AI Summary
+     * prompt (AiReportSettings.buildReportPrompt), which needs per-day level/confidence,
+     * not just the chart's daily/weekly-averaged values. */
+    val periodResults: List<AssessmentResult>,
 )
 
 /** Low-key ambient glow, identical treatment to Settings' -- both are utility screens, not

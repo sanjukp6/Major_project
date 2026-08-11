@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -15,14 +16,17 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
@@ -49,11 +53,20 @@ import kotlin.math.roundToInt
  * The row/icon glyphs here (trash, refresh, info, chevrons) are simplified hand-drawn
  * approximations, not exact SVG transcriptions like the hero icons on Welcome/Onboarding --
  * at 18-24dp in a settings list, recognizability matters more than pixel fidelity.
+ *
+ * "AI Summary Reports" is the one deliberate, opt-in exception to this app's "nothing ever
+ * leaves your phone" claim -- off by default, see AiReportSettings.kt's doc comment for the
+ * full privacy framing and exactly what does/doesn't get sent.
  */
 class SettingsActivity : ComponentActivity() {
     private lateinit var dialogOverlay: FrameLayout
     private lateinit var toastView: TextView
     private val toastHandler = Handler(Looper.getMainLooper())
+
+    private lateinit var apiKeyDialogOverlay: FrameLayout
+    private lateinit var apiKeyInput: EditText
+    private lateinit var apiKeyClearButton: TextView
+    private lateinit var apiKeySubtitleView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +144,14 @@ class SettingsActivity : ComponentActivity() {
         ).apply { topMargin = dp(22); bottomMargin = dp(10); leftMargin = dp(6) })
         body.addView(privacyCard(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        body.addView(sectionLabel("AI Summary Reports"), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(22); bottomMargin = dp(10); leftMargin = dp(6) })
+        body.addView(
+            card(listOf(aiToggleRow(), apiKeyRow())),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
         body.addView(sectionLabel("About"), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(22); bottomMargin = dp(10); leftMargin = dp(6) })
@@ -157,6 +178,7 @@ class SettingsActivity : ComponentActivity() {
         root.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         buildConfirmDialog(root)
+        buildApiKeyDialog(root)
 
         toastView = TextView(this).apply {
             visibility = View.GONE
@@ -313,7 +335,7 @@ class SettingsActivity : ComponentActivity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
         col.addView(TextView(this).apply {
-            text = "No video, images, or readings are ever uploaded. All processing happens on your phone — no cloud, no account."
+            text = "No video or images are ever uploaded. All processing happens on your phone — no cloud, no account. (If you turn on AI Summaries below, your stress-level trends — never video or images — are sent to Google Gemini only when you tap \"Generate.\")"
             setTextColor(Theme.colorWithAlpha(Color.WHITE, 140))
             textSize = 13.5f
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -321,6 +343,196 @@ class SettingsActivity : ComponentActivity() {
         rowLayout.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         return card(listOf(rowLayout))
+    }
+
+    // ---- AI Summary Reports (opt-in) ----
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun aiToggleRow(): LinearLayout {
+        val rowLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+        }
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(TextView(this).apply {
+            text = "Enable AI Summaries"
+            setTextColor(0xFFEEF2F8.toInt())
+            textSize = 16f
+        })
+        textCol.addView(TextView(this).apply {
+            text = "Sends stress-level trends (never video or images) to Google Gemini to generate a plain-language summary. Off by default."
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 128))
+            textSize = 13f
+            setLineSpacing(dp(1).toFloat(), 1f)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
+        rowLayout.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(12) })
+
+        val toggle = Switch(this).apply {
+            isChecked = AiReportSettings.isEnabled(this@SettingsActivity)
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf(-android.R.attr.state_checked)),
+                intArrayOf(Theme.MINT, Theme.colorWithAlpha(Color.WHITE, 199)),
+            )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf(-android.R.attr.state_checked)),
+                intArrayOf(Theme.colorWithAlpha(Theme.MINT, 133), Theme.colorWithAlpha(Color.WHITE, 46)),
+            )
+            setOnCheckedChangeListener { _, checked -> AiReportSettings.setEnabled(this@SettingsActivity, checked) }
+        }
+        rowLayout.addView(toggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return rowLayout
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun apiKeyRow(): View {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rowView = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            isClickable = true
+            setOnClickListener { showApiKeyDialog() }
+            setOnTouchListener { view, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> view.animate().alpha(0.6f).setDuration(80).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate().alpha(1f).setDuration(140).start()
+                }
+                false
+            }
+        }
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(TextView(this).apply {
+            text = "Gemini API key"
+            setTextColor(0xFFEEF2F8.toInt())
+            textSize = 16f
+        })
+        apiKeySubtitleView = TextView(this).apply {
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 128))
+            textSize = 13f
+        }
+        textCol.addView(apiKeySubtitleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
+        rowView.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        rowView.addView(
+            GlyphIconView(this, Theme.colorWithAlpha(Color.WHITE, 71), 2f, ::chevronRightGlyph),
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) },
+        )
+        container.addView(rowView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        updateApiKeySubtitle()
+        return container
+    }
+
+    private fun updateApiKeySubtitle() {
+        apiKeySubtitleView.text = if (AiReportSettings.getApiKey(this) != null) "Saved — tap to update" else "Not set — tap to add"
+    }
+
+    private fun buildApiKeyDialog(root: FrameLayout) {
+        apiKeyDialogOverlay = FrameLayout(this).apply { visibility = View.GONE }
+        val backdrop = View(this).apply {
+            setBackgroundColor(Theme.colorWithAlpha(Color.BLACK, 168))
+            isClickable = true
+            setOnClickListener { hideApiKeyDialog() }
+        }
+        apiKeyDialogOverlay.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val dialogCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(24), dp(22), dp(20))
+            background = GradientDrawable().apply {
+                setColor(0xFF161C29.toInt())
+                setStroke(dp(1), Theme.colorWithAlpha(Color.WHITE, 31))
+                cornerRadius = dp(26).toFloat()
+            }
+        }
+        dialogCard.addView(TextView(this).apply {
+            text = "Gemini API key"
+            setTextColor(Theme.TEXT_PRIMARY)
+            textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        dialogCard.addView(TextView(this).apply {
+            text = "Stored on this device only. Only sent to Google's Gemini API when you tap \"Generate AI Summary\" on Trends — never anywhere else."
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 153))
+            textSize = 13.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16) })
+
+        apiKeyInput = EditText(this).apply {
+            hint = "Paste your API key"
+            setHintTextColor(Theme.colorWithAlpha(Color.WHITE, 71))
+            setTextColor(Theme.TEXT_PRIMARY)
+            textSize = 14f
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Theme.colorWithAlpha(Color.WHITE, 10))
+                setStroke(dp(1), Theme.colorWithAlpha(Color.WHITE, 31))
+                cornerRadius = dp(14).toFloat()
+            }
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            isSingleLine = true
+        }
+        dialogCard.addView(apiKeyInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(18) })
+
+        val saveButton = Button(this).apply {
+            text = "Save"
+            setAllCaps(false)
+            textSize = 16f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(0xFF0C1018.toInt())
+            backgroundTintList = ColorStateList.valueOf(0xFFF6F8FB.toInt())
+            setOnClickListener {
+                val value = apiKeyInput.text.toString().trim()
+                if (value.isNotEmpty()) {
+                    AiReportSettings.setApiKey(this@SettingsActivity, value)
+                    updateApiKeySubtitle()
+                    hideApiKeyDialog()
+                    showToast("API key saved")
+                }
+            }
+        }
+        dialogCard.addView(saveButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
+
+        apiKeyClearButton = TextView(this).apply {
+            text = "Clear saved key"
+            setTextColor(Theme.CORAL)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(4))
+            setOnClickListener {
+                AiReportSettings.clearApiKey(this@SettingsActivity)
+                updateApiKeySubtitle()
+                hideApiKeyDialog()
+                showToast("API key cleared")
+            }
+        }
+        dialogCard.addView(apiKeyClearButton)
+
+        dialogCard.addView(TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 153))
+            textSize = 14.5f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(4))
+            setOnClickListener { hideApiKeyDialog() }
+        })
+
+        apiKeyDialogOverlay.addView(dialogCard, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM,
+        ).apply { leftMargin = dp(20); rightMargin = dp(20); bottomMargin = dp(20) })
+
+        root.addView(apiKeyDialogOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun showApiKeyDialog() {
+        apiKeyInput.setText("")
+        apiKeyClearButton.visibility = if (AiReportSettings.getApiKey(this) != null) View.VISIBLE else View.GONE
+        apiKeyDialogOverlay.visibility = View.VISIBLE
+        apiKeyDialogOverlay.alpha = 0f
+        apiKeyDialogOverlay.animate().alpha(1f).setDuration(200).start()
+    }
+
+    private fun hideApiKeyDialog() {
+        apiKeyDialogOverlay.animate().alpha(0f).setDuration(150).withEndAction { apiKeyDialogOverlay.visibility = View.GONE }.start()
     }
 
     // ---- confirm dialog ----
