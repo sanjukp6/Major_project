@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -114,6 +115,7 @@ class RecommendationActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        orbAnimator?.cancel()
         if (::tts.isInitialized) {
             tts.stop()
             tts.shutdown()
@@ -484,104 +486,195 @@ class RecommendationActivity : ComponentActivity() {
     }
 
     // ---- guided meditation view (opt-in, see AiReportSettings.kt) ----
+    // Implements "CalmSense Meditation.dc.html" (same claude.ai/design project as the other
+    // screens), read via the DesignSync tool: a two-layer glowing "orb" (blurred halo +
+    // bordered core with the same heart glyph used elsewhere) that pulses while writing,
+    // breathes slowly while playing, and dims for the error state; captions fade in
+    // per-paragraph with a soft edge-fade on the scroll region. The design's "demo level
+    // switcher" and inline error-trigger button are prototype-only controls (their own
+    // comment says so) for previewing states without a real reading -- not ported, since
+    // this screen already gets its real level from the Intent extras like the rest of
+    // RecommendationActivity.
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun buildMeditateScreen(): View {
-        val screen = FrameLayout(this)
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
+    private class OrbViews(val wrap: FrameLayout, val halo: View, val core: View)
+    private var orbAnimator: ValueAnimator? = null
 
-        val pulse = FrameLayout(this).apply {
+    private fun buildOrb(): OrbViews {
+        val wrap = FrameLayout(this)
+        val halo = OrbHaloView(this, meta.color)
+        wrap.addView(halo, FrameLayout.LayoutParams(dp(200), dp(200), Gravity.CENTER))
+        val core = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Theme.colorWithAlpha(meta.color, 46))
-                setStroke(dp(1), Theme.colorWithAlpha(meta.color, 87))
+                setColor(Theme.colorWithAlpha(meta.color, 31))
+                setStroke(dp(1), Theme.colorWithAlpha(meta.color, 102))
             }
         }
-        pulse.addView(HeartGlyphView(this, meta.color), FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
-        column.addView(pulse, LinearLayout.LayoutParams(dp(120), dp(120)).apply { topMargin = dp(90); bottomMargin = dp(28) })
-        if (meditationScript != null) startPulseAnimation(pulse)
+        core.addView(HeartGlyphView(this, meta.color), FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+        wrap.addView(core, FrameLayout.LayoutParams(dp(120), dp(120), Gravity.CENTER))
+        return OrbViews(wrap, halo, core)
+    }
 
-        when {
-            meditationLoading -> {
-                column.addView(TextView(this).apply {
-                    text = "Writing your meditation…"
-                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 168))
-                    textSize = 15.5f
-                })
-            }
-            meditationError != null -> {
-                column.addView(TextView(this).apply {
-                    text = meditationError
-                    setTextColor(Theme.CORAL)
-                    textSize = 14f
-                    gravity = Gravity.CENTER
-                    setLineSpacing(dp(2).toFloat(), 1f)
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    leftMargin = dp(30); rightMargin = dp(30); bottomMargin = dp(18)
-                })
-                column.addView(Button(this).apply {
-                    text = "Try again"
-                    setAllCaps(false)
-                    textSize = 15.5f
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF0C1018.toInt())
-                    backgroundTintList = ColorStateList.valueOf(0xFFF6F8FB.toInt())
-                    setOnClickListener { startGuidedMeditation() }
-                }, LinearLayout.LayoutParams(dp(160), dp(48)))
-            }
-            meditationScript != null -> {
-                column.addView(TextView(this).apply {
-                    text = "Playing…"
-                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 128))
-                    textSize = 13f
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    letterSpacing = 0.06f
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(18) })
-
-                val captionScroll = ScrollView(this)
-                captionScroll.addView(TextView(this).apply {
-                    text = meditationScript
-                    setTextColor(Theme.colorWithAlpha(Color.WHITE, 168))
-                    textSize = 15f
-                    gravity = Gravity.CENTER
-                    setLineSpacing(dp(4).toFloat(), 1f)
-                }, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                column.addView(captionScroll, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
-                ).apply { leftMargin = dp(30); rightMargin = dp(30) })
-            }
+    /** mode: "pulse" (writing, 2.6s), "breath" (playing, 4.5s, wider swing), "dim" (error,
+     * static, half opacity) -- matches the design's softpulse/slowbreath keyframes. */
+    private fun animateOrb(orb: OrbViews, mode: String) {
+        orbAnimator?.cancel()
+        if (mode == "dim") {
+            orb.halo.scaleX = 1f; orb.halo.scaleY = 1f; orb.halo.alpha = 0.5f
+            orb.core.scaleX = 1f; orb.core.scaleY = 1f; orb.core.alpha = 0.5f
+            return
         }
-
-        val stopButton = TextView(this).apply {
-            text = "Stop"
-            setTextColor(Theme.colorWithAlpha(Color.WHITE, 138))
-            textSize = 16f
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            setOnClickListener { stopMeditation() }
+        val (durationMs, minScale, maxScale) = if (mode == "breath") Triple(4500L, 0.82f, 1.08f) else Triple(2600L, 0.94f, 1.06f)
+        orbAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                val wave = (kotlin.math.sin(t * 2 * Math.PI).toFloat() + 1f) / 2f
+                val s = minScale + (maxScale - minScale) * wave
+                orb.halo.scaleX = s; orb.halo.scaleY = s
+                orb.core.scaleX = s; orb.core.scaleY = s
+                if (mode == "pulse") {
+                    val a = 0.7f + 0.3f * wave
+                    orb.halo.alpha = a; orb.core.alpha = a
+                } else {
+                    orb.halo.alpha = 1f; orb.core.alpha = 1f
+                }
+            }
+            start()
         }
-        column.addView(stopButton, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = dp(14); bottomMargin = dp(40) })
+    }
 
-        screen.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    private fun stopLink(): TextView = TextView(this).apply {
+        text = "Stop"
+        setTextColor(Theme.colorWithAlpha(Color.WHITE, 128))
+        textSize = 16f
+        letterSpacing = 0.02f
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setOnClickListener { stopMeditation() }
+    }
+
+    private fun buildMeditateScreen(): View {
+        val screen = FrameLayout(this)
+        val view = when {
+            meditationLoading -> buildMeditateWritingView()
+            meditationError != null -> buildMeditateErrorView()
+            else -> buildMeditatePlayingView()
+        }
+        screen.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         return screen
     }
 
-    /** Slow, gentle breathing-style pulse on the icon circle while narration plays --
-     * purely decorative, not synced to speech timing (TTS doesn't expose word-level timing
-     * without extra API surface this feature doesn't need). */
-    private fun startPulseAnimation(view: View) {
-        view.animate().scaleX(1.08f).scaleY(1.08f).setDuration(1800)
-            .withEndAction {
-                if (mode == "meditate") {
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(1800)
-                        .withEndAction { if (mode == "meditate") startPulseAnimation(view) }
-                        .start()
-                }
-            }.start()
+    private fun buildMeditateWritingView(): View {
+        val root = FrameLayout(this)
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+
+        val orb = buildOrb()
+        column.addView(orb.wrap, LinearLayout.LayoutParams(dp(200), dp(200)))
+        animateOrb(orb, "pulse")
+
+        column.addView(TextView(this).apply {
+            text = "Writing your meditation…"
+            setTextColor(Theme.colorWithAlpha(Color.WHITE, 153))
+            textSize = 16.5f
+            letterSpacing = 0.02f
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(30) })
+
+        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        return root
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildMeditateErrorView(): View {
+        val root = FrameLayout(this)
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+
+        val orb = buildOrb()
+        column.addView(orb.wrap, LinearLayout.LayoutParams(dp(200), dp(200)))
+        animateOrb(orb, "dim")
+
+        column.addView(TextView(this).apply {
+            text = meditationError
+            setTextColor(meta.color)
+            textSize = 16.5f
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+            alpha = 0.9f
+        }, LinearLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(30) })
+
+        column.addView(Button(this).apply {
+            text = "Try again"
+            setAllCaps(false)
+            textSize = 16f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(0xFF0C1018.toInt())
+            backgroundTintList = ColorStateList.valueOf(0xFFF6F8FB.toInt())
+            elevation = dp(6).toFloat()
+            setOnClickListener { startGuidedMeditation() }
+        }, LinearLayout.LayoutParams(dp(200), dp(52)).apply { topMargin = dp(26) })
+
+        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(stopLink(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
+        ).apply { bottomMargin = dp(20) })
+        return root
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildMeditatePlayingView(): View {
+        val root = FrameLayout(this)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            // Bottom padding reserves room for the "Stop" link, which is pinned to the
+            // FrameLayout's bottom separately so it never scrolls with the captions.
+            setPadding(0, 0, 0, dp(64))
+        }
+
+        val orb = buildOrb()
+        column.addView(orb.wrap, LinearLayout.LayoutParams(dp(200), dp(200)).apply { topMargin = dp(56) })
+        animateOrb(orb, "breath")
+
+        column.addView(TextView(this).apply {
+            text = "PLAYING…"
+            setTextColor(meta.color)
+            textSize = 13.5f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            letterSpacing = 0.09f
+            alpha = 0.85f
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
+
+        val captionScroll = ScrollView(this).apply {
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(26))
+            isVerticalScrollBarEnabled = false
+        }
+        val captionColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val paragraphs = (meditationScript ?: "")
+            .split(Regex("\\n{2,}|\\n"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        paragraphs.forEachIndexed { index, paragraph ->
+            captionColumn.addView(TextView(this).apply {
+                text = paragraph
+                setTextColor(Theme.colorWithAlpha(Color.WHITE, 209))
+                textSize = 18f
+                gravity = Gravity.CENTER
+                setLineSpacing(dp(6).toFloat(), 1f)
+                alpha = 0f
+                animate().alpha(1f).setStartDelay(index * 120L).setDuration(500).start()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(18) })
+        }
+        captionScroll.addView(captionColumn, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(captionScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+        ).apply { topMargin = dp(20); leftMargin = dp(30); rightMargin = dp(30) })
+
+        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(stopLink(), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM,
+        ).apply { bottomMargin = dp(20) })
+        return root
     }
 
     private fun startGuidedMeditation() {
@@ -633,6 +726,7 @@ class RecommendationActivity : ComponentActivity() {
                 override fun onDone(utteranceId: String?) {
                     runOnUiThread {
                         if (mode == "meditate") {
+                            orbAnimator?.cancel()
                             mode = "reco"
                             renderBody()
                         }
@@ -642,6 +736,7 @@ class RecommendationActivity : ComponentActivity() {
                 override fun onError(utteranceId: String?) {
                     runOnUiThread {
                         if (mode == "meditate") {
+                            orbAnimator?.cancel()
                             mode = "reco"
                             renderBody()
                         }
@@ -654,6 +749,7 @@ class RecommendationActivity : ComponentActivity() {
 
     private fun stopMeditation() {
         if (::tts.isInitialized) tts.stop()
+        orbAnimator?.cancel()
         mode = "reco"
         renderBody()
     }
@@ -738,6 +834,35 @@ private class LevelGlowView(context: Context, private val glowColor: Int) : View
         super.onDraw(canvas)
         canvas.drawCircle(width / 2f, height / 2f, width / 2f, paint)
     }
+}
+
+/** Blurred glow behind the meditation orb's core circle -- matches the design's `halo`
+ * layer (radial gradient + blur), scaled/faded externally by RecommendationActivity's
+ * animateOrb() rather than animating itself, since halo and core must move in lockstep. */
+private class OrbHaloView(context: Context, private val glowColor: Int) : View(context) {
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) } // required for the BlurMaskFilter below
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = BlurMaskFilter(dpf(3f), BlurMaskFilter.Blur.NORMAL)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w == 0 || h == 0) return
+        paint.shader = RadialGradient(
+            w / 2f, h / 2f, w / 2f,
+            intArrayOf(Theme.colorWithAlpha(glowColor, 66), Theme.colorWithAlpha(glowColor, 0)),
+            floatArrayOf(0f, 0.7f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawCircle(width / 2f, height / 2f, width / 2f, paint)
+    }
+
+    private fun dpf(value: Float): Float = value * resources.displayMetrics.density
 }
 
 /** Simplified heart-outline glyph (not an exact SVG port -- see the class doc above for
