@@ -15,9 +15,22 @@ package com.majorpresage.stressassessment
  * track well against expectations.
  */
 class PresageCardioAccumulator {
+    private companion object {
+        // Presage's own docs (android/docs/metrics.md) describe cardio.hrvList as
+        // "event/analysis-window driven" with no fixed cadence -- deliberately, since HRV
+        // needs enough clean heartbeats to be valid, not a timer. On-device StressPipeline
+        // logging across an 11-window (~5.5 min) live session showed fresh sdnn/rmssd on
+        // almost every 30s stride, with the single observed gap being one skipped window
+        // (~60s). 120_000 is 2x that worst observed gap: long enough not to flag the normal
+        // occasional skip as stale, short enough to stop an indefinite reuse of a
+        // calibration-era value if the face/signal genuinely drops out for minutes.
+        const val HRV_STALE_AFTER_MS = 120_000L
+    }
+
     private val pulseRateSamples = mutableListOf<Double>()
     private var latestSdnn: Double? = null
     private var latestRmssd: Double? = null
+    private var lastHrvUpdateWallClockMs: Long = 0L
 
     /** Call from your existing sdk.metrics.observe callback, in the metrics.hasCardio()
      * branch you already have -- alongside (not instead of) your existing UI updates. */
@@ -25,18 +38,27 @@ class PresageCardioAccumulator {
         pulseRateSamples.add(bpm)
     }
 
+    /** Caller (CaptureActivity) only invokes this when hrv.timestamp has actually advanced
+     * past the last-seen value -- so every call here really is a fresh Presage sample, and
+     * stamping wall-clock time now is a valid freshness marker. */
     fun onHrvSample(sdnn: Double, rmssd: Double) {
         latestSdnn = sdnn
         latestRmssd = rmssd
+        lastHrvUpdateWallClockMs = System.currentTimeMillis()
     }
 
+    private val hrvIsFresh: Boolean
+        get() = latestSdnn != null && latestRmssd != null &&
+            System.currentTimeMillis() - lastHrvUpdateWallClockMs <= HRV_STALE_AFTER_MS
+
     val hasEnoughDataForWindow: Boolean
-        get() = pulseRateSamples.isNotEmpty() && latestSdnn != null && latestRmssd != null
+        get() = pulseRateSamples.isNotEmpty() && hrvIsFresh
 
     /** Call at each window boundary (every strideSec, e.g. 30s) using the samples
      * accumulated since the last call. Returns null if nothing usable arrived this window
-     * (e.g. face lost, poor signal) -- caller should skip prediction for that window
-     * rather than feed zeros, which would silently look like "back to baseline." */
+     * (e.g. face lost, poor signal, or HRV gone stale) -- caller should skip prediction for
+     * that window rather than feed zeros or a calibration-era reading forward, either of
+     * which would silently look like real data. */
     fun computeWindowFeatures(): CardioFeatures? {
         if (!hasEnoughDataForWindow) return null
         return CardioFeatures(
@@ -48,8 +70,9 @@ class PresageCardioAccumulator {
 
     /** Call after computeWindowFeatures() so the next window starts fresh. Pulse rate
      * resets; HRV intentionally does NOT reset to null (if Presage produces no new Hrv
-     * sample in the next window, better to reuse the last known value than have the
-     * window come up empty entirely). */
+     * sample in the next window, better to reuse the last known value than have the window
+     * come up empty entirely) -- hrvIsFresh's timestamp check is what stops that reuse from
+     * running away unbounded. */
     fun startNewWindow() {
         pulseRateSamples.clear()
     }
@@ -58,6 +81,7 @@ class PresageCardioAccumulator {
         pulseRateSamples.clear()
         latestSdnn = null
         latestRmssd = null
+        lastHrvUpdateWallClockMs = 0L
     }
 
     data class CardioFeatures(val meanHrBpm: Float, val sdnnMs: Float, val rmssdMs: Float)

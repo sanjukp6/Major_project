@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -97,6 +98,7 @@ class CaptureActivity : ComponentActivity() {
     private var latestChestTimestamp: Long = Long.MIN_VALUE
     private var latestAbdomenTimestamp: Long = Long.MIN_VALUE
     private var latestPressureTimestamp: Long = Long.MIN_VALUE
+    private var latestHrvTimestamp: Long = Long.MIN_VALUE
     private var lastFaceFrameWallClockMs: Long = 0L
     private var permissionPermanentlyDenied = false
     private var latestPrediction: StressClassifier.Prediction? = null
@@ -120,6 +122,10 @@ class CaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Without this, the screen locking mid-session pauses the Activity, which stops the
+        // SDK (see onPause() below) and silently kills an in-progress capture -- including,
+        // worst case, live in front of evaluators.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         sdk.config.apiKey = API_KEY
         sdk.config.imageOutputEnabled = false
         sdk.config.cameraPosition = CameraPosition.FRONT
@@ -233,11 +239,20 @@ class CaptureActivity : ComponentActivity() {
                         arterialPressureGraphView.appendValue(sample.value)
                     }
                 }
-                metrics.cardio.hrvList.lastOrNull()?.let { hrv ->
-                    if (hrv.rmssd > 0) {
-                        hrvLabel.text = "${(hrv.rmssd * 10).roundToInt() / 10.0} ms"
+                // Gate on the SDK's own hrv.timestamp advancing (same pattern as
+                // latestChestTimestamp/latestLandmarksTimestamp below) rather than calling
+                // onHrvSample() on every metrics payload -- hrvList.lastOrNull() otherwise
+                // returns the same stale Hrv object repeatedly between real updates, which
+                // would make PresageCardioAccumulator's own staleness clock look fresh when
+                // nothing new has actually arrived.
+                metrics.cardio.hrvList.lastOrNull { it.timestamp > 0 }?.let { hrv ->
+                    if (hrv.timestamp > latestHrvTimestamp) {
+                        latestHrvTimestamp = hrv.timestamp
+                        if (hrv.rmssd > 0) {
+                            hrvLabel.text = "${(hrv.rmssd * 10).roundToInt() / 10.0} ms"
+                        }
+                        cardioAccumulator.onHrvSample(hrv.sdnn, hrv.rmssd)
                     }
-                    cardioAccumulator.onHrvSample(hrv.sdnn, hrv.rmssd)
                 }
             }
             if (metrics.hasBreathing()) {
@@ -602,6 +617,7 @@ class CaptureActivity : ComponentActivity() {
         latestChestTimestamp = Long.MIN_VALUE
         latestAbdomenTimestamp = Long.MIN_VALUE
         latestPressureTimestamp = Long.MIN_VALUE
+        latestHrvTimestamp = Long.MIN_VALUE
         lastFaceFrameWallClockMs = 0L
         noFaceHintView.visibility = View.GONE
         latestPrediction = null
