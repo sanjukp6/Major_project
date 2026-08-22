@@ -8,8 +8,9 @@ package com.majorpresage.stressassessment
  * feeding it raw absolute values will silently produce wrong predictions, not a crash.
  *
  * Usage: collect raw feature vectors (same 7-feature order as StressClassifier expects)
- * while the user rests for ~60s, call finishCalibration() once, then run every subsequent
- * live window through toRelative() before StressClassifier.predict().
+ * while the user rests for ~30s (see StressPipelineController.calibrationDurationMs), call
+ * finishCalibration() once, then run every subsequent live window through toRelative()
+ * before StressClassifier.predict().
  */
 class CalibrationSession(private val nFeatures: Int = 7) {
     private val samples = mutableListOf<FloatArray>()

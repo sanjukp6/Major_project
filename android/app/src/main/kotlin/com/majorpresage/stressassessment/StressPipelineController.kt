@@ -22,7 +22,13 @@ class StressPipelineController(
     private val calibrationSession: CalibrationSession,
     private val stressClassifier: StressClassifier,
     private val strideMs: Long = 30_000L,
-    private val calibrationDurationMs: Long = 60_000L,
+    // Deliberately shortened from 60_000L (2 calibration samples) to 30_000L (1 sample) so
+    // the first result lands at ~60s total (30s calibration + 30s live) instead of ~90s --
+    // a demo-pacing decision, not a technical necessity. Trade-off: the resting baseline is
+    // now built from a single sample instead of an average of two, so it's noisier/less
+    // smoothed against a one-off blink or movement during calibration. Revert to 60_000L if
+    // predictions look less stable than what MILESTONE testing showed at the 90s pacing.
+    private val calibrationDurationMs: Long = 30_000L,
     private val onCalibrationProgress: (elapsedMs: Long, totalMs: Long) -> Unit = { _, _ -> },
     private val onCalibrationComplete: () -> Unit = {},
     private val onPrediction: (StressClassifier.Prediction) -> Unit = {},
