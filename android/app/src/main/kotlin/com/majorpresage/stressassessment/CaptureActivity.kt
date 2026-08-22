@@ -159,6 +159,12 @@ class CaptureActivity : ComponentActivity() {
                 stressLevelLabel.text = "${prediction.level} ($pct%)"
                 savePrediction(prediction)  // new: persist every prediction locally
                 latestPrediction = prediction
+                // A session is a single reading, not a continuous monitor -- stop right
+                // after the first live prediction lands and hand off to Recommendation
+                // (breathing exercise for Moderate/High, guided meditation option for
+                // Relaxed -- see RecommendationActivity's per-level UI) instead of looping
+                // live windows until the user manually taps Stop.
+                stopAndHandOff(prediction)
             },
             onWindowSkipped = { /* no-op for now -- see SETUP.md if this fires constantly */ },
         )
@@ -502,16 +508,27 @@ class CaptureActivity : ComponentActivity() {
     private fun toggleProcessing() {
         when (sdk.processingStatus.value) {
             ProcessingStatus.RUNNING -> {
+                // In practice this only fires if Stop is tapped before the first live
+                // prediction lands (e.g. still calibrating) -- once onPrediction's own
+                // stopAndHandOff() runs, the Activity is already finishing. Hand off with
+                // whatever we last predicted if there is one; otherwise there's nothing to
+                // hand off, so just stay here rather than launching with no data.
                 lifecycleScope.launch { runCatching { sdk.stop() } }
                 pipelineController.stop()
-                // Hand off to the recommendation screen with whatever we last predicted --
-                // if the session was stopped before calibration ever finished, there's
-                // nothing to hand off, so just stay here rather than launching with no data.
                 latestPrediction?.let { navigateToRecommendation(it) }
             }
             ProcessingStatus.STARTING, ProcessingStatus.STOPPING -> Unit
             else -> startProcessing()
         }
+    }
+
+    /** A capture session is a single reading, not a continuous monitor -- called from
+     * onPrediction as soon as the first live window produces a result, so the user lands on
+     * Recommendation automatically instead of having to tap Stop themselves. */
+    private fun stopAndHandOff(prediction: StressClassifier.Prediction) {
+        lifecycleScope.launch { runCatching { sdk.stop() } }
+        pipelineController.stop()
+        navigateToRecommendation(prediction)
     }
 
     private fun navigateToRecommendation(prediction: StressClassifier.Prediction) {
