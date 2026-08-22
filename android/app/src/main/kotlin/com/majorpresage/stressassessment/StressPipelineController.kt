@@ -35,6 +35,11 @@ class StressPipelineController(
     private val onCalibrationComplete: () -> Unit = {},
     private val onPrediction: (StressClassifier.Prediction) -> Unit = {},
     private val onWindowSkipped: (reason: String) -> Unit = {},
+    // Called instead of retrying forever once MAX_CALIBRATION_RETRIES consecutive windows
+    // all come up with zero usable samples -- e.g. poor lighting or the face never
+    // steadying in frame. Caller should stop the session and tell the user to check
+    // conditions and try again, not fall back to a fabricated baseline.
+    private val onCalibrationFailed: () -> Unit = {},
 ) {
     private companion object {
         // Presage's face-driven metrics (landmarks) are "frame-driven... rate-limited to
@@ -50,6 +55,14 @@ class StressPipelineController(
         // on this tag to watch values live, e.g. during a manual blink/squint test.
         const val TAG = "StressPipeline"
 
+        // Retrying forever when no signal ever arrives (bad lighting, face never steady)
+        // made a stuck session indistinguishable from a working one -- cap it at 2 retries
+        // (3 total attempts, ~60s at the current 20s stride) and surface a real failure
+        // instead. On-device testing showed most sessions succeed within 0-2 retries; a few
+        // outliers took more, but letting those run unbounded is worse than asking the user
+        // to retry with better conditions.
+        const val MAX_CALIBRATION_RETRIES = 2
+
         fun formatFeatures(f: FloatArray): String =
             String.format(
                 Locale.ROOT,
@@ -63,6 +76,7 @@ class StressPipelineController(
     private val handler = Handler(Looper.getMainLooper())
     private var state = State.IDLE
     private var calibrationStartMs = 0L
+    private var calibrationRetryCount = 0
 
     private val tick = object : Runnable {
         override fun run() {
@@ -89,6 +103,7 @@ class StressPipelineController(
         cardioAccumulator.reset()
         faceEarAccumulator.reset()
         calibrationStartMs = System.currentTimeMillis()
+        calibrationRetryCount = 0
         state = State.CALIBRATING
         handler.postDelayed(tick, strideMs)
     }
@@ -127,8 +142,17 @@ class StressPipelineController(
 
     private fun finishCalibration() {
         if (calibrationSession.sampleCount == 0) {
-            // No usable samples across the whole calibration period -- stay in
-            // CALIBRATING rather than lock in a bogus all-zero baseline.
+            calibrationRetryCount++
+            if (calibrationRetryCount > MAX_CALIBRATION_RETRIES) {
+                val reason = "Calibration failed after $calibrationRetryCount consecutive " +
+                    "windows with no usable signal -- giving up"
+                Log.w(TAG, reason)
+                stop()
+                onCalibrationFailed()
+                return
+            }
+            // No usable samples across this calibration window -- stay in CALIBRATING
+            // rather than lock in a bogus all-zero baseline, up to MAX_CALIBRATION_RETRIES.
             val reason = "Calibration found no usable signal -- retrying"
             Log.w(TAG, reason)
             onWindowSkipped(reason)

@@ -20,6 +20,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -167,6 +168,17 @@ class CaptureActivity : ComponentActivity() {
                 stopAndHandOff(prediction)
             },
             onWindowSkipped = { /* no-op for now -- see SETUP.md if this fires constantly */ },
+            onCalibrationFailed = {
+                // pipelineController already called stop() on itself -- just release the SDK
+                // and back out to Home rather than leaving "Calibrating..." stuck forever.
+                lifecycleScope.launch { runCatching { sdk.stop() } }
+                Toast.makeText(
+                    this,
+                    "Couldn't get a clear signal -- check your lighting and hold steady, then try again",
+                    Toast.LENGTH_LONG,
+                ).show()
+                finish()
+            },
         )
 
         buildUi()
