@@ -21,14 +21,16 @@ class StressPipelineController(
     private val faceEarAccumulator: FaceEarExtractor.BehavioralWindowAccumulator,
     private val calibrationSession: CalibrationSession,
     private val stressClassifier: StressClassifier,
-    private val strideMs: Long = 30_000L,
-    // Deliberately shortened from 60_000L (2 calibration samples) to 30_000L (1 sample) so
-    // the first result lands at ~60s total (30s calibration + 30s live) instead of ~90s --
-    // a demo-pacing decision, not a technical necessity. Trade-off: the resting baseline is
-    // now built from a single sample instead of an average of two, so it's noisier/less
-    // smoothed against a one-off blink or movement during calibration. Revert to 60_000L if
-    // predictions look less stable than what MILESTONE testing showed at the 90s pacing.
-    private val calibrationDurationMs: Long = 30_000L,
+    // Further shortened from 30_000L to 20_000L (both constants, kept equal so calibration
+    // still completes on the first tick) so the first result lands at ~40s total (20s
+    // calibration + 20s live) instead of ~60s -- another demo-pacing decision. Must stay
+    // equal to each other: if calibrationDurationMs > strideMs, calibration silently waits
+    // an extra tick before checking completion. Same noise trade-off as the 30s change
+    // applies, just more so -- an even smaller window of blink/pulse samples to average per
+    // reading. Revert both to 30_000L (or higher) if predictions look noisier than what
+    // that pacing showed.
+    private val strideMs: Long = 20_000L,
+    private val calibrationDurationMs: Long = 20_000L,
     private val onCalibrationProgress: (elapsedMs: Long, totalMs: Long) -> Unit = { _, _ -> },
     private val onCalibrationComplete: () -> Unit = {},
     private val onPrediction: (StressClassifier.Prediction) -> Unit = {},
